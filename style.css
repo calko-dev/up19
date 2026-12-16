@@ -28,7 +28,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 
 /* Header */
 #top { position: sticky; top: 0; z-index: 5; background: var(--sea); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-.brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px 14px; }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 4px 12px 2px 14px; }
 h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
 .drop { position: relative; }
 #searchBtn { flex: 1; min-width: 0; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: 20px; border: 2px solid var(--sea-line); background: var(--sea-deep); color: var(--mist); font-size: 16px; }
@@ -36,8 +36,9 @@ h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
 #searchBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settingsBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
 #settingsBtn[aria-expanded=true] { background: var(--sea-line); }
-.menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
-#settingsMenu { max-width: min(280px, calc(100vw - 24px)); }
+.menu { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
+#settingsMenu { max-width: min(280px, calc(100vw - 24px)); max-height: calc(100dvh - 90px); overflow-y: auto; }
+#settings { flex: none; }
 #languages { margin: 4px 0 0; padding-top: 4px; border-top: 1px solid #cfe0e4; display: grid; gap: 2px; }
 #languages img { border-radius: 2px; }
 #settingsMenu #groupMe { padding: 8px 12px; font-size: 14px; color: #3d5a68; }
@@ -141,7 +142,7 @@ main { flex: 1; display: flex; flex-direction: column; }
 
 /* Bottom bar */
 #bar { position: sticky; bottom: 0; z-index: 5; background: var(--sea); padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
-#bar .inner { display: flex; gap: 8px; align-items: center; }
+#bar .inner { display: flex; gap: 6px; align-items: center; }
 #onlyFavs { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-right: auto; text-align: left; font-size: 14px; line-height: 1.15; }
 #favCount { font-weight: 700; color: var(--sun); }
 .track { flex: none; width: 44px; height: 26px; border-radius: 13px; background: var(--sea-line); position: relative; transition: background .15s; }
@@ -215,6 +216,7 @@ select { font: inherit; width: 100%; min-height: 44px; min-width: 0; background:
 .names { display: flex; flex-wrap: wrap; gap: 8px; }
 .names button { min-height: 44px; padding: 0 14px; border-radius: 22px; border: 2px solid var(--sea-line); overflow-wrap: anywhere; }
 .names [aria-pressed=true] { background: var(--sun); border-color: var(--sun); color: var(--ink); font-weight: 650; }
-@media (max-width: 350px) { #searchBtn span { display: none; } #searchBtn { flex: 0 1 44px; justify-content: center; margin-right: auto; } #bar .solid, #bar .quiet { padding: 0 8px; font-size: 14px; } #bar .inner, #onlyFavs { gap: 6px; } }
+@media (max-width: 400px) { #bar .solid, #bar .quiet { padding: 0 9px; } #onlyFavs { gap: 6px; } #favCount { white-space: nowrap; } }
+@media (max-width: 350px) { #onlyFavs [data-i18n] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .brand:has(#groupBtn:not([hidden])) #searchBtn { flex: 0 1 44px; justify-content: center; margin-right: auto; } .brand:has(#groupBtn:not([hidden])) #searchBtn span { display: none; } #bar .solid, #bar .quiet { padding: 0 8px; font-size: 14px; } #bar .inner, #onlyFavs { gap: 6px; } }
 @media (min-width: 600px) { dialog { margin: auto; border-radius: 18px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
