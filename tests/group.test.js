@@ -36,6 +36,10 @@ test('join, change, rejoin and leave', async () => {
   assert.deepEqual(r.members.map(m => [m.name, m.picks.sort()]), [['Ana', ['bcd', 'fgh']], ['Zé', ['bcd']]]);
   const c = await call({ id: ana, add: ['jkm'], remove: ['fgh'] });
   assert.deepEqual(c.members[0].picks.sort(), ['bcd', 'jkm']);
+  const renamed = (await call({ id: ana, name: ' Ana  Lu ' })).members[0];
+  assert.deepEqual([renamed.name, renamed.picks.sort()], ['Ana Lu', ['bcd', 'jkm']]);
+  assert.equal((await call({ id: ana, name: '' })).status, 400);
+  assert.equal((await call({ id: 'nobody-0001', name: 'Ghost' })).members.length, 2);
   assert.deepEqual((await call({ id: ana, leave: true })).members.map(m => m.name), ['Zé']);
   assert.deepEqual((await call({ id: ana, add: ['bcd'] })).members.map(m => m.name), ['Zé']);   // a removed member stays removed
 });

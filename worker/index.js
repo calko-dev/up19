@@ -3,6 +3,7 @@
 //   { code }                                  read the group
 //   { code, id, name, add, join: true }       join (safe to repeat)
 //   { code, id, add, remove }                 send changes
+//   { code, id, name }                        change name
 //   { code, id, leave: true }                 leave
 // Each one answers { members: [{ id, name, picks, updated }] }.
 // Anyone holding the group code is trusted: they can read everything and edit any member.
@@ -16,6 +17,7 @@ const reply = (status, body) => Response.json(body, { status, headers: { ...CORS
 const TABLE = "CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', updated INTEGER NOT NULL)";
 const JOIN = `INSERT INTO members (id, name, picks, updated)
   SELECT ?1, ?2, '[]', ?3 WHERE (SELECT COUNT(*) FROM members) < ${MAX_MEMBERS} ON CONFLICT (id) DO NOTHING`;
+const RENAME = 'UPDATE members SET name = ?2, updated = ?3 WHERE id = ?1';
 // One statement, so two phones saving at the same moment can't overwrite each other.
 const CHANGE = `UPDATE members SET updated = ?4, picks = (SELECT json_group_array(value) FROM (
     SELECT value FROM json_each(members.picks) WHERE value NOT IN (SELECT value FROM json_each(?3))
@@ -45,10 +47,10 @@ export default {
         if (typeof body.id !== 'string' || !/^[\w-]{8,64}$/.test(body.id)) return reply(400, { error: 'id' });
         if (body.leave) steps.push(db.prepare('DELETE FROM members WHERE id = ?1').bind(body.id));
         else {
-          if (body.join) {
+          if (body.join || body.name !== undefined) {
             const name = typeof body.name === 'string' ? cleanName(body.name) : '';
             if (!name) return reply(400, { error: 'name' });
-            steps.push(db.prepare(JOIN).bind(body.id, name, now));
+            steps.push(db.prepare(body.join ? JOIN : RENAME).bind(body.id, name, now));
           }
           const add = ids(body.add), remove = ids(body.remove);
           if (add.length || remove.length) steps.push(db.prepare(CHANGE).bind(body.id, JSON.stringify(add), JSON.stringify(remove), now));

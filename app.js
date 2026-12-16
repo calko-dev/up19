@@ -43,7 +43,7 @@ let favs = readFavs();
 let hidden = new Set(load('hiddenStages', []));
 let onlyFavs = load('onlyFavs', false) === true;
 let day = null;
-let offlineReady = false;
+let offlineReady = !!navigator.serviceWorker?.controller;   // already running from the saved copy
 let lang = load('lang', null);                // only saved once someone picks one
 if (!LANGUAGES[lang]) lang = detectLanguage(navigator.languages ?? [navigator.language]);
 let t = LANGUAGES[lang];                      // the words in the current language
@@ -523,6 +523,8 @@ function renderJoin() {
   h('p', {}, t.joinRemember), h('p', { class: 'hint' }, t.joinPrivacy));
 }
 
+const sameName = (members, name) => members.find(m => m.name.localeCompare(name, 'pt', { sensitivity: 'base' }) === 0);
+
 function declineJoin() {
   save('declined', joining?.code || 'no link');
   $('joinDialog').close();
@@ -545,7 +547,7 @@ async function submitJoin() {
   if (!id) {
     name = cleanName(j.name);
     if (!name) { fail(t.joinNameMissing); $('joinName').focus(); return; }
-    const twin = j.members.find(m => m.name.localeCompare(name, 'pt', { sensitivity: 'base' }) === 0);
+    const twin = sameName(j.members, name);
     if (twin) { j.twin = twin.id; fail(t.joinNameTaken(twin.name)); return; }
     id = j.newId ??= crypto.randomUUID();     // kept for retries, so a lost answer can't add me twice
   }
@@ -603,7 +605,7 @@ function openGroup() {
 
 function renderGroup() {
   who = group ? tally(group.members, group.id, favs) : new Map();
-  $('groupBtn').hidden = $('groupMe').hidden = $('leaveBtn').hidden = !group;
+  $('groupBtn').hidden = $('groupMe').hidden = $('nameOpt').hidden = $('leaveBtn').hidden = !group;
   $('joinOpt').hidden = !GROUP_API || !!group;
   $('openImport').hidden = $('openShare').hidden = !!group;      // in a group, picks are shared on their own
   if (!group) return;
@@ -613,7 +615,7 @@ function renderGroup() {
   $('tabPeople').setAttribute('aria-pressed', String(groupTab === 'people'));
   $('groupFilters').hidden = groupTab !== 'sets';
   $('groupMe').textContent = t.inGroupAs(group.name);
-  $('leaveBtn').textContent = $('leaveBtn').dataset.sure ? t.leaveSure : t.leave;
+  $('leaveText').textContent = $('leaveBtn').dataset.sure ? t.leaveSure : t.leave;
   $('groupStatus').textContent = (group.updated ? t.groupUpdated(ago(group.updated)) : '') + (pending() && syncFailed ? `. ${t.groupPending}` : '');
 
   $('groupActions').hidden = groupTab !== 'sets';
@@ -665,9 +667,37 @@ function renderSheet() {
   $('setFav').onclick = () => toggleFav(s);
 }
 
+function openName() {
+  toggleMenu('settings', false);
+  if (!group) return;
+  $('newName').value = group.name; $('nameError').textContent = '';
+  $('nameDialog').showModal();
+  $('newName').focus();
+}
+async function saveNewName() {
+  const name = cleanName($('newName').value), error = text => { $('nameError').textContent = text; };
+  if (!group || name === group.name) { $('nameDialog').close(); return; }
+  if (!name) { error(t.joinNameMissing); return; }
+  const twin = sameName(group.members.filter(m => m.id !== group.id), name);
+  if (twin) { error(t.joinNameTaken(twin.name)); return; }
+  const { code, id } = group, sent = readFavs();
+  $('nameSave').disabled = true;
+  try {
+    const members = await callGroup({ code, id, name, ...diffPicks(group.base, sent) });   // unsent picks go along
+    if (group?.id === id) {
+      applyGroup(members, sent);
+      save('name', name);
+      $('nameDialog').close();
+      if (group) toast(t.nameSaved(group.name));
+      if (group && pending()) queueSync();
+    }
+  } catch (e) { error(joinError(e)); }
+  $('nameSave').disabled = false;
+}
+
 async function leaveGroup() {
   const b = $('leaveBtn');
-  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = t.leaveSure; return; }
+  if (!b.dataset.sure) { b.dataset.sure = '1'; $('leaveText').textContent = t.leaveSure; return; }
   b.disabled = true;
   let error = null;
   try { await callGroup({ code: group.code, id: group.id, leave: true }); } catch (e) { error = e; }
@@ -682,7 +712,7 @@ async function leaveGroup() {
 const flag = code => `icons/flag-${code}.svg`;
 
 function showStatus() {
-  $('offlineNote').textContent = offlineReady ? t.statusOffline : t.status;
+  $('offlineNote').replaceChildren(h('span', { 'aria-hidden': 'true' }, offlineReady ? '✓' : '✕'), offlineReady ? t.offlineSaved : t.offlineNot);
 }
 function applyLanguage() {
   document.documentElement.lang = lang;
@@ -694,7 +724,6 @@ function applyLanguage() {
   showStatus();
   $('langBtn').setAttribute('aria-label', `${t.language}: ${t.label}`);
   $('settingsBtn').setAttribute('aria-label', t.settings);
-  $('installBtn').setAttribute('aria-label', t.installTitle);
   $('langBtn').firstElementChild.src = flag(lang);
   $('langMenu').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
     h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
@@ -711,7 +740,7 @@ function setLanguage(code) {
 function toggleMenu(name, open) {               // 'lang' or 'settings'
   $(name + 'Menu').hidden = !open;
   $(name + 'Btn').setAttribute('aria-expanded', String(open));
-  if (name === 'settings') { $('leaveBtn').dataset.sure = ''; $('leaveBtn').textContent = t.leave; }
+  if (name === 'settings') { $('leaveBtn').dataset.sure = ''; $('leaveText').textContent = t.leave; }
   if (open) ($(name + 'Menu').querySelector('[aria-current]') ?? $(name + 'Menu').querySelector('button:not([hidden])'))?.focus();
 }
 
@@ -821,8 +850,11 @@ $('joinDialog').addEventListener('close', () => {
   joining = null;
 });
 $('joinOpt').onclick = () => { toggleMenu('settings', false); openJoin(load('invite', null)); };
-$('installBtn').hidden = $('installOpt').hidden = !IPHONE || STANDALONE;
-$('installBtn').onclick = $('installOpt').onclick = openInstall;
+$('installOpt').hidden = !IPHONE || STANDALONE;
+$('installOpt').onclick = openInstall;
+$('nameOpt').onclick = openName;
+$('nameForm').onsubmit = e => { e.preventDefault(); saveNewName(); };
+$('newName').oninput = () => { $('nameError').textContent = ''; };
 for (const d of document.querySelectorAll('dialog')) {
   d.querySelector('.x').addEventListener('click', e => { e.preventDefault(); d.close(); });
   d.addEventListener('click', e => { if (e.target === d) d.close(); });

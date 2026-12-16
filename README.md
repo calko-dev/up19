@@ -66,6 +66,6 @@ The part after `#` stays in the browser and isn't sent to the server. Opening a 
 ## Good to know
 
 - A festival day runs 06:00 to 06:00, so a 03:30 set is listed under the night before.
-- On iPhone, the phone icon in the header shows how to add the app to the Home Screen. That version keeps its own storage, so people pick their name there to get their favorites back. The shortcut carries the group invite because `app.js` leaves the manifest out on iPhone, where Safari then saves the current address. If the invite gets lost, the app asks for the link once.
+- On iPhone, the settings menu shows how to add the app to the Home Screen. That version keeps its own storage, so people pick their name there to get their favorites back. The shortcut carries the group invite because `app.js` leaves the manifest out on iPhone, where Safari then saves the current address. If the invite gets lost, the app asks for the link once.
 
 `npm test` checks links, clashes, IDs and the data. The font is Anybody (SIL Open Font License, see `fonts/LICENSE.txt`).
