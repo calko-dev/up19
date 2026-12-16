@@ -30,20 +30,22 @@ You can also edit `data/sets.csv` directly. Never change or reuse an ID. For a n
 
 ## Group picks
 
-People who open the group link and join can see how many of the group favorited each set, and who. Their favorites then sync on their own. Anyone who hasn't joined sends nothing to the server.
+The app asks for a group code on the first visit. `#group=<code>` at the end of the address fills it in. With the code, people join under a name and can see how many of the group favorited each set, and who. Their favorites then sync on their own.
+
+The code `nogroup` opens the app without a group, for friends who only want to pick sets and send them with "Share my picks". Nothing they do reaches the server. Opening `#group=nogroup` on a phone that was in the group stops the sync there; the person stays on the group's list until removed.
 
 Set it up once, with a free Cloudflare account:
 
     cd worker
     npx wrangler@latest login
     npx wrangler@latest deploy        # also creates the database; prints the Worker's address
-    CODE=$(openssl rand -hex 8)
+    CODE=yourcode        # letters and numbers, lowercase, 3 or more
     echo "$CODE" | npx wrangler@latest secret put GROUP_CODE
     echo "https://calko-dev.github.io/up19/#group=$CODE"
 
 Put the Worker's address in `config.js`, change `VERSION` in `sw.js`, and push. The last line above printed the invite link. Don't commit the code: this repo is public.
 
-- **The link is the key.** Anyone who has it can see names and favorites, and could change them. If it leaks, set a new `GROUP_CODE` and send the new link. Members and picks are kept.
+- **The code is the key.** Anyone who has it, or guesses it, can see names and favorites, and could change them. A long random code is safest. To change it, set a new `GROUP_CODE`: phones already in the group ask for the new one and carry on as before.
 - **Remove someone:** `npx wrangler@latest d1 execute DB --remote --command "DELETE FROM members WHERE name = 'Ana'"`
 - **Delete everything after the festival:** `npx wrangler@latest delete`, then delete the database in the Cloudflare dashboard.
 - **No signal:** phones show the last counts they got and send changes later. Two phones of the same person merge.
@@ -66,6 +68,6 @@ The part after `#` stays in the browser and isn't sent to the server. Opening a 
 ## Good to know
 
 - A festival day runs 06:00 to 06:00, so a 03:30 set is listed under the night before.
-- On iPhone, the settings menu shows how to add the app to the Home Screen. That version keeps its own storage, so people pick their name there to get their favorites back. The shortcut carries the group invite because `app.js` leaves the manifest out on iPhone, where Safari then saves the current address. If the invite gets lost, the app asks for the link once.
+- On iPhone, the settings menu shows how to add the app to the Home Screen. That version keeps its own storage, so people pick their name there to get their favorites back. The shortcut carries the group code because `app.js` leaves the manifest out on iPhone, where Safari then saves the current address. If it gets lost, the app asks for the code.
 
 `npm test` checks links, clashes, IDs and the data. The font is Anybody (SIL Open Font License, see `fonts/LICENSE.txt`).

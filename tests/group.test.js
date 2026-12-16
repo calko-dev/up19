@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker/index.js';
-import { parseGroup, diffPicks, mergePicks, tally } from '../lib.js';
+import { parseGroup, parseCode, diffPicks, mergePicks, tally } from '../lib.js';
 
 // Just enough of Cloudflare's D1 on top of Node's SQLite.
 function fakeD1() {
@@ -26,6 +26,10 @@ const ana = 'ana-00000001', ze = 'ze-000000001';
 test('group links are found in links and messages', () => {
   for (const s of [`#group=${CODE}`, `https://x.io/up19/#group=${CODE}`, `join us https://x.io/#group=${CODE}. bora!`, `https://x.io/%23group%3D${CODE}`]) assert.equal(parseGroup(s), CODE);
   for (const s of ['', null, '#group=', '#picks=bcd-fgh', 'our group is great']) assert.equal(parseGroup(s), null);
+});
+test('short codes work, in any case, typed or as a link', () => {
+  for (const s of ['word', ' Word ', 'WORD', 'https://x.io/up19/#group=Word', 'oi! https://x.io/#group=word.']) assert.equal(parseCode(s), 'word');
+  for (const s of ['', null, 'ab', 'two words', 'https://x.io/']) assert.equal(parseCode(s), null);
 });
 test('join, change, rejoin and leave', async () => {
   const call = server();

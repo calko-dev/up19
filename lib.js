@@ -118,10 +118,15 @@ export function splitKnown(ids, byId) {
 
 /* ---------- Group picks ---------- */
 
-// Like parseShare: accepts a hash, a full link, or a whole chat message.
+// Like parseShare: accepts a hash, a full link, or a whole chat message. Codes ignore case.
 export function parseGroup(text) {
-  const m = /(?:^|\s|#|%23)group(?:=|%3D)([a-z0-9]{8,64})(?![a-z0-9])/i.exec(text || '');
-  return m ? m[1] : null;
+  const m = /(?:^|\s|#|%23)group(?:=|%3D)([a-z0-9]{3,64})(?![a-z0-9])/i.exec(text || '');
+  return m ? m[1].toLowerCase() : null;
+}
+// What someone types as the group code: the code itself, or the link that has it.
+export function parseCode(text) {
+  const t = (text || '').trim();
+  return parseGroup(t) ?? (/^[a-z0-9]{3,64}$/i.test(t) ? t.toLowerCase() : null);
 }
 
 // What changed on this phone since the server last confirmed `base`.
