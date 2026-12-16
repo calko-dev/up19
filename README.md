@@ -60,6 +60,10 @@ English (US) and Portuguese (BR). The app starts in the phone's language, or Por
 
 After editing html, css, js or icons, change `VERSION` in `sw.js`. Otherwise phones keep the saved copy.
 
+## Updates
+
+Phones get a new version when the app is opened or brought back to the front, as long as `VERSION` in `sw.js` changed. If nobody is in the middle of something, the page reloads by itself; otherwise it waits for the next time. "Update app" in the settings menu does it right away. Neither touches favorites, names or the group.
+
 ## Search
 
 One box finds sets by name, day, time, or a mix: `alok`, `22h`, `wed 10pm`, `30 dez madrugada`. It reads English and Portuguese, ignores accents, suggests names for typos, and includes stages that are turned off. The rules are in `parseQuery` in `lib.js`, with examples in `tests/search.test.js`.

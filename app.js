@@ -925,6 +925,44 @@ const getAll = async (suffix = '') => Promise.all(DATA.map(async u => {
 
 // The saved copy shows first; then look for newer set times whenever there is a connection.
 let checked = 0;
+/* ---------- App updates ---------- */
+
+// A new version installs itself in the background, but the open page keeps running the old one until it reloads.
+// Favorites, name and group live in storage, so a reload never loses them.
+let hadWorker = !!navigator.serviceWorker?.controller, updateReady = false, touched = false;
+const busy = () => searching() || !!document.querySelector('dialog[open]');
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (!hadWorker) { hadWorker = true; return; }                        // the very first install
+  updateReady = true;
+  if (!touched && !busy()) location.reload();                          // just opened, nothing to interrupt
+});
+addEventListener('pointerdown', () => { touched = true; }, { once: true, capture: true });
+const checkVersion = () => navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+
+// The button: get whatever is new, then reload either way.
+async function updateApp() {
+  const b = $('updateOpt'), label = b.lastElementChild;
+  b.disabled = true; label.textContent = t.updating;
+  try {
+    const r = await fetch('data/stages.json?fresh', { cache: 'no-store', signal: AbortSignal.timeout?.(15000) });
+    if (!r.ok) throw new Error('offline');
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    const next = reg?.installing ?? reg?.waiting;
+    if (next && next.state !== 'activated') await new Promise((done, failed) => {
+      next.addEventListener('statechange', () => { if (next.state === 'activated') done(); if (next.state === 'redundant') failed(); });
+      setTimeout(failed, 30000);
+    });
+    checked = 0;
+    await refresh();
+    try { sessionStorage.setItem('up19.updated', '1'); } catch { /* only for the message */ }
+    location.reload();
+  } catch {
+    toggleMenu(false); toast(t.updateOffline);
+    b.disabled = false; label.textContent = t.updateApp;
+  }
+}
+
 async function refresh() {
   if (Date.now() - checked < 60000) return;
   checked = Date.now();
@@ -946,6 +984,7 @@ async function start() {
   goToNow();
   readHash(true);
   askForCode();
+  try { if (sessionStorage.getItem('up19.updated')) { sessionStorage.removeItem('up19.updated'); toast(t.upToDate); } } catch { /* only for the message */ }
   refresh();
   sync();
   if ('serviceWorker' in navigator) {
@@ -1017,6 +1056,7 @@ $('joinDialog').addEventListener('close', () => {
 $('joinOpt').onclick = () => { toggleMenu(false); openJoin(null); };
 $('installOpt').hidden = !IPHONE || STANDALONE;
 $('installOpt').onclick = openInstall;
+$('updateOpt').onclick = updateApp;
 $('nameOpt').onclick = openName;
 $('nameForm').onsubmit = e => { e.preventDefault(); saveNewName(); };
 $('newName').oninput = () => { $('nameError').textContent = ''; };
@@ -1038,6 +1078,8 @@ addEventListener('online', () => { refresh(); sync(); });
 let hiddenAt = Date.now();
 document.addEventListener('visibilitychange', () => { 
   if (document.hidden) { hiddenAt = Date.now(); if (group && pending()) sync(); return; }
+  if (updateReady && !busy()) { location.reload(); return; }
+  checkVersion();
   // Phones keep the app open for days. After a real break, start from now again.
   if (Date.now() - hiddenAt > 20 * 60000 && !searching() && !document.querySelector('dialog[open]')) goToNow(); else render();
   refresh(); sync();
