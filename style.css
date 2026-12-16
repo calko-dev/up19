@@ -24,6 +24,7 @@ h1, h2, h3, p { margin: 0; }
 button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+dialog:focus, dialog:focus-visible { outline: none; }
 .inner { max-width: 860px; margin: 0 auto; }
 
 /* Header */
@@ -192,7 +193,7 @@ dialog.full { max-width: none; width: 100vw; height: 100vh; height: 100dvh; max-
 .full .foot { background: var(--sea-deep); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); }
 .full .actions { padding: 0 14px; background: none; flex-wrap: nowrap; }
 .full .actions > * { flex: 1 1 0; }
-.view .days .all b { font-size: 17px; }
+.view .days .all b { font-size: 15px; font-stretch: 100%; }
 .view .days button { flex-basis: 38px; }
 .view .days button:disabled { opacity: .35; }
 .days [aria-pressed=true] { background: var(--sun); color: var(--ink); }

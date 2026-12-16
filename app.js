@@ -15,6 +15,9 @@ const GUTTER = 50, COL_MIN = 132;
 const IPHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const $ = id => document.getElementById(id);
+// Left alone, the browser puts focus on the first button, the close or back one, and may draw a ring around it.
+// Focus on the sheet itself keeps screen readers and the Tab key working without that.
+function openSheet(id) { const d = $(id); d.tabIndex = -1; d.showModal(); d.focus({ preventScroll: true }); }
 
 /* ---------- Saved on this device ---------- */
 
@@ -267,7 +270,7 @@ function openShare() {
   $('nativeShare').hidden = !navigator.share;
   $('copyLink').className = navigator.share ? 'quiet' : 'solid';
   updateShareUrl();
-  $('shareDialog').showModal();
+  openSheet('shareDialog');
 }
 const saveName = () => save('name', cleanName($('shareName').value));
 
@@ -278,7 +281,7 @@ function receive(share) {
   const today = todayInFestival();
   if (today && incoming.ids.some(id => byId.get(id)?.day === today)) incoming.view.day = today;
   renderIncoming();
-  if (!$('incoming').open) $('incoming').showModal();
+  if (!$('incoming').open) openSheet('incoming');
   $('incomingBody').scrollTop = 0;
 }
 
@@ -404,7 +407,7 @@ function openInstall() {
     step(t.installOpen),
     code && code !== NO_GROUP && step(t.installName(group?.name), t.installNameHint)),
   ...(code ? [h('p', { class: 'hint' }, t.installCode, h('b', {}, code))] : []));
-  if (!$('installDialog').open) $('installDialog').showModal();
+  if (!$('installDialog').open) openSheet('installDialog');
   $('installBody').scrollTop = 0;
 }
 
@@ -503,7 +506,7 @@ async function openJoin(code, quiet = false) {
   if (group && group.code === code) { openGroup(); return; }
   const j = joining = { code, step: code ? 'ask' : 'code', members: null, pick: null, typed: '', name: group?.name || load('name', '') };
   renderJoin();
-  if (!$('joinDialog').open) $('joinDialog').showModal();
+  if (!$('joinDialog').open) openSheet('joinDialog');
   if (!code) return;
   try {
     const members = await callGroup({ code });
@@ -637,7 +640,7 @@ function openGroup() {
   if (today && groupDayFor !== today) { groupView.day = today; groupDayFor = today; }   // start from today, once a day
   if (!$('groupDialog').open) chosen.clear();
   renderGroup();
-  if (!$('groupDialog').open) $('groupDialog').showModal();
+  if (!$('groupDialog').open) openSheet('groupDialog');
   $('groupBody').scrollTop = 0;
   sync();
 }
@@ -683,7 +686,7 @@ function renderTop() {
 function openSet(s) {
   sheetSet = s.id;
   renderSheet();
-  if (!$('setDialog').open) $('setDialog').showModal();
+  if (!$('setDialog').open) openSheet('setDialog');
 }
 function renderSheet() {
   const s = byId.get(sheetSet);
@@ -702,7 +705,7 @@ function openName() {
   toggleMenu(false);
   if (!group) return;
   $('newName').value = group.name; $('nameError').textContent = '';
-  $('nameDialog').showModal();
+  openSheet('nameDialog');
   $('newName').focus();
 }
 async function saveNewName() {
@@ -986,7 +989,7 @@ $('nativeShare').onclick = () => {
 $('openImport').onclick = () => {
   $('importText').value = ''; $('importError').textContent = '';
   $('pasteBtn').hidden = !navigator.clipboard?.readText;
-  $('importDialog').showModal();
+  openSheet('importDialog');
 };
 $('importText').oninput = () => { $('importError').textContent = ''; };
 $('pasteBtn').onclick = async () => {
