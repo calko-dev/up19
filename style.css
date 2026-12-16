@@ -216,7 +216,7 @@ select { font: inherit; width: 100%; min-height: 44px; min-width: 0; background:
 .names { display: flex; flex-wrap: wrap; gap: 8px; }
 .names button { min-height: 44px; padding: 0 14px; border-radius: 22px; border: 2px solid var(--sea-line); overflow-wrap: anywhere; }
 .names [aria-pressed=true] { background: var(--sun); border-color: var(--sun); color: var(--ink); font-weight: 650; }
-@media (max-width: 400px) { #bar .solid, #bar .quiet { padding: 0 9px; } #onlyFavs { gap: 6px; } #favCount { white-space: nowrap; } }
+@media (max-width: 400px) { #bar .solid, #bar .quiet { padding: 0 9px; } #onlyFavs { gap: 6px; } #bar:has(#openShare:not([hidden])) #onlyFavs { flex-shrink: 0; } #bar:has(#openShare:not([hidden])) #onlyFavs > span + span { width: min-content; } }
 @media (max-width: 350px) { #onlyFavs [data-i18n] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .brand:has(#groupBtn:not([hidden])) #searchBtn { flex: 0 1 44px; justify-content: center; margin-right: auto; } .brand:has(#groupBtn:not([hidden])) #searchBtn span { display: none; } #bar .solid, #bar .quiet { padding: 0 8px; font-size: 14px; } #bar .inner, #onlyFavs { gap: 6px; } }
 @media (min-width: 600px) { dialog { margin: auto; border-radius: 18px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
