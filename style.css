@@ -191,6 +191,7 @@ label.pick:has(:checked) { background: var(--sea-line); }
 select { font: inherit; width: 100%; min-height: 44px; min-width: 0; background: var(--sea-deep); color: var(--foam); border: 2px solid var(--sea-line); border-radius: 9px; padding: 0 8px; font-size: 16px; }
 #groupBody { flex: 1 1 auto; align-content: start; min-height: 200px; }
 #groupStatus { padding: 8px 18px; }
+#groupStatus .textlink { display: block; color: var(--sun); font-weight: 650; }
 .top, .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .top li { display: flex; background: var(--sea-deep); border-radius: 8px; }
 .top .pick { flex: 1; min-width: 0; }

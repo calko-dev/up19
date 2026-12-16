@@ -392,7 +392,7 @@ let who = new Map();                          // set ID -> members who favorited
 let joining = null;                           // { code, members, pick, name, error, failed }
 let groupTab = 'sets', sheetSet = null, groupDayFor = null;
 const chosen = new Set();                     // ticked in the top sets list
-let syncTimer, syncing = false, syncAgain = false, syncFailed = false, askedAgain = false;
+let syncTimer, syncing = false, syncAgain = false, syncFailed = '', askedAgain = false;
 
 const setGroup = g => { group = g; save('group', g); };
 const pending = () => { const d = diffPicks(group.base, favs); return d.add.length + d.remove.length > 0; };
@@ -428,10 +428,11 @@ async function sync() {
     const members = await callGroup({ code, id, ...diffPicks(base, sent) });
     if (group?.id === id && group.code === code) applyGroup(members, sent);
   } catch (e) { error = e; }
-  syncing = false; syncFailed = !!error;
+  syncing = false; syncFailed = !error ? '' : error.status === 403 ? 'code' : navigator.onLine === false ? 'offline' : 'server';
   renderGroup();
   if (error?.status === 403 && group && !askedAgain && !document.querySelector('dialog[open]')) { askedAgain = true; openJoin(null); }   // the code was changed
   if (!error && group && (syncAgain || pending())) queueSync();
+  else if (syncFailed === 'server') { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 30000); }   // online, so try again soon
   return error;
 }
 
@@ -615,7 +616,7 @@ function openGroup() {
   renderGroup();
   if (!$('groupDialog').open) $('groupDialog').showModal();
   $('groupBody').scrollTop = 0;
-  sync().then(e => { if (e?.status === 403) $('groupStatus').textContent = t.groupBadCode; });
+  sync();
 }
 
 function renderGroup() {
@@ -630,7 +631,9 @@ function renderGroup() {
   $('tabPeople').setAttribute('aria-pressed', String(groupTab === 'people'));
   $('groupFilters').hidden = groupTab !== 'sets';
   $('groupMe').textContent = t.inGroupAs(group.name);
-  $('groupStatus').textContent = (group.updated ? t.groupUpdated(ago(group.updated)) : '') + (pending() && syncFailed ? `. ${t.groupPending}` : '');
+const why = { code: t.groupCodeChanged, offline: pending() ? t.groupPending : '', server: t.groupServer }[syncFailed] ?? '';
+  $('groupStatus').replaceChildren([group.updated ? t.groupUpdated(ago(group.updated)) : '', why].filter(Boolean).join('. '),
+    ...(syncFailed === 'code' ? [h('button', { type: 'button', id: 'newCode', class: 'textlink', onclick: () => { $('groupDialog').close(); openJoin(null); } }, t.enterCode)] : []));
 
   $('groupActions').hidden = groupTab !== 'sets';
   if (groupTab === 'people') $('groupBody').replaceChildren(h('ul', { class: 'people' }, memberNames(group.members)));
