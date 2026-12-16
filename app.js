@@ -1,7 +1,7 @@
 import {
   parseCsv, toSets, findClashes, clock, duration, dateOf, bahiaNow, festivalDay,
   buildShareHash, parseShare, splitKnown, cleanName,
-  buildGroupHash, parseGroup, diffPicks, mergePicks, tally,
+  parseGroup, diffPicks, mergePicks, tally,
 } from './lib.js';
 import { LANGUAGES, detectLanguage } from './i18n.js';
 import { GROUP_API } from './config.js';
@@ -200,9 +200,9 @@ function render() {
   const clashes = findClashes(favSets()), today = festivalDay(bahiaNow());
   renderGroup();
   $('days').replaceChildren(...days.map(d => {
-    const clash = clashes.some(c => c.a.day === d);
-    return h('button', { 'aria-current': d === day && 'date', 'aria-label': `${longDay(d)}${d === today ? `, ${t.today}` : ''}${clash ? `, ${t.hasClashes}` : ''}`, onclick: () => { goTo(d); } },
-      h('span', { class: d === today && 'today' }, weekday(d)), h('b', {}, String(+d.slice(8))), clash && h('i', { class: 'dot' }));
+    const clash = clashes.some(c => c.a.day === d), mine = favSets().filter(s => s.day === d).length;
+    return h('button', { 'aria-current': d === day && 'date', 'aria-label': `${longDay(d)}${d === today ? `, ${t.today}` : ''}${mine ? `, ${t.dayFavs(mine)}` : ''}${clash ? `, ${t.hasClashes}` : ''}`, onclick: () => { goTo(d); } },
+      h('span', { class: d === today && 'today' }, weekday(d)), h('b', {}, String(+d.slice(8))), h('small', {}, mine ? `★${mine}` : ''), clash && h('i', { class: 'dot' }));
   }));
   $('stages').replaceChildren(...stages.map(s => h('button', {
     'aria-pressed': String(!hidden.has(s.name)), style: stageStyle(s),
@@ -226,8 +226,18 @@ function render() {
 function goTo(d, showNow = false) {
   day = d; render();
   const now = showNow && document.querySelector('.now');
-  scrollTo(0, now ? Math.max(0, now.getBoundingClientRect().top + scrollY - $('top').offsetHeight - 90) : 0);
+  const over = showNow && !now && sets.some(s => s.day === d) && bahiaNow() > Math.max(...sets.filter(s => s.day === d).map(s => s.end));
+  scrollTo(0, now ? Math.max(0, now.getBoundingClientRect().top + scrollY - $('top').offsetHeight - 90) : over ? document.documentElement.scrollHeight : 0);
   $('days').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+const todayInFestival = () => { const d = festivalDay(bahiaNow()); return days.includes(d) ? d : null; };
+// Today at the current time; before the festival its first day, after it the last known day.
+function goToNow() { goTo(todayInFestival() ?? days.find(d => d > festivalDay(bahiaNow())) ?? days.at(-1), true); }
+// Before the festival, land on a day that has favorites, so new ones are in view.
+function showMyPicks() {
+  if (todayInFestival() || favSets().some(s => s.day === day)) return;
+  const first = favSets()[0];
+  if (first) goTo(first.day);
 }
 function setOnlyFavs(on) { onlyFavs = on; save('onlyFavs', on); $('toast').hidden = true; render(); scrollTo(0, 0); }
 
@@ -263,7 +273,13 @@ function receive(share) {
   incoming = { ...share, hash: location.hash, selected: new Set() };
   renderIncoming();
   if (!$('incoming').open) $('incoming').showModal();
-  $('incomingBody').scrollTop = 0;
+  startAtToday();
+}
+
+function startAtToday() {
+  const body = $('incomingBody'), today = todayInFestival();
+  const head = today && [...body.querySelectorAll('h3')].find(x => x.dataset.day >= today);
+  body.scrollTop = head ? head.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop : 0;
 }
 
 function renderIncoming() {
@@ -289,7 +305,7 @@ function renderIncoming() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   $('incomingBody').replaceChildren(h('p', {}, summary),
     ...(unknown.length && list.length ? [h('p', { class: 'hint' }, t.skipped(unknown.length))] : []),
-    ...days.filter(d => list.some(s => s.day === d)).flatMap(d => [h('h3', {}, longDay(d)), h('ul', {}, list.filter(s => s.day === d).map(row))]),
+    ...days.filter(d => list.some(s => s.day === d)).flatMap(d => [h('h3', { 'data-day': d }, longDay(d)), h('ul', {}, list.filter(s => s.day === d).map(row))]),
     ...(!standalone && fresh.length ? [h('p', { class: 'hint' }, t.homeScreen,
       h('button', { type: 'button', style: { 'text-decoration': 'underline', 'min-height': '32px' }, onclick: async e => {
         const b = e.currentTarget;
@@ -307,11 +323,12 @@ function renderIncoming() {
 }
 
 function accept(list) {                       // only ever adds
-  changeFavs(f => list.forEach(s => f.add(s.id)));
-  $('incoming').close();
-  goTo(list[0].day);
-  const n = findClashes(favSets()).filter(c => list.includes(c.a) || list.includes(c.b)).length;
-  toast(t.added(list.length, n));
+  const added = [...list].sort((a, b) => a.start - b.start);
+  changeFavs(f => added.forEach(s => f.add(s.id)));
+  for (const id of ['incoming', 'setDialog', 'groupDialog']) $(id).close();
+  goTo((added.find(s => s.day === todayInFestival()) ?? added[0]).day);
+  const n = findClashes(favSets()).filter(c => added.includes(c.a) || added.includes(c.b)).length;
+  toast(t.added(added.length, n), t.undo, () => { changeFavs(f => added.forEach(s => f.delete(s.id))); render(); });
 }
 
 function readHash() {
@@ -332,7 +349,8 @@ const clearHash = () => history.replaceState(null, '', location.pathname + locat
 let group = GROUP_API ? load('group', null) : null;
 let who = new Map();                          // set ID -> members who favorited it
 let joining = null;                           // { code, members, pick, name, error, failed }
-let groupTab = 'sets', sheetSet = null;
+let groupTab = 'sets', sheetSet = null, groupDayFor = null;
+const chosen = new Set();                     // ticked in the top sets list
 let syncTimer, syncing = false, syncAgain = false, syncFailed = false;
 
 const setGroup = g => { group = g; save('group', g); };
@@ -454,6 +472,7 @@ async function submitJoin() {
     navigator.storage?.persist?.().catch(() => {});
     applyGroup(members, sent);
     $('joinDialog').close();
+    showMyPicks();
     toast(t.joined);
     if (pending()) queueSync();
   } catch (e) { fail(joinError(e)); } finally { j.busy = false; if (joining === j) $('joinBtn').disabled = false; }
@@ -483,7 +502,9 @@ function openGroup() {
   const options = (select, all, list) => { const v = select.value; select.replaceChildren(h('option', { value: '' }, all), ...list.map(([value, text]) => h('option', { value }, text))); select.value = v; if (select.selectedIndex < 0) select.value = ''; };
   options($('groupDay'), t.allDays, days.map(d => [d, longDay(d)]));
   options($('groupStage'), t.allStages, stages.map(s => [s.name, `${s.emoji} ${s.name}`]));
-  $('leaveBtn').dataset.sure = '';
+  const today = todayInFestival();
+  if (today && groupDayFor !== today) { $('groupDay').value = today; groupDayFor = today; }   // start from today, once a day
+  if (!$('groupDialog').open) chosen.clear();
   renderGroup();
   if (!$('groupDialog').open) $('groupDialog').showModal();
   $('groupBody').scrollTop = 0;
@@ -492,26 +513,47 @@ function openGroup() {
 
 function renderGroup() {
   who = group ? tally(group.members, group.id, favs) : new Map();
-  $('groupBtn').hidden = !group;
+  $('groupBtn').hidden = $('settings').hidden = !group;
+  showStatus();
   if (!group) return;
   $('groupBtn').textContent = `👥 ${group.members.length}`;
   $('groupBtn').setAttribute('aria-label', t.groupButton(group.members.length));
   $('tabSets').setAttribute('aria-pressed', String(groupTab === 'sets'));
   $('tabPeople').setAttribute('aria-pressed', String(groupTab === 'people'));
   $('groupFilters').hidden = groupTab !== 'sets';
+  $('groupMe').textContent = t.inGroupAs(group.name);
   $('leaveBtn').textContent = $('leaveBtn').dataset.sure ? t.leaveSure : t.leave;
   $('groupStatus').textContent = (group.updated ? t.groupUpdated(ago(group.updated)) : '') + (pending() && syncFailed ? `. ${t.groupPending}` : '');
 
+  $('groupActions').hidden = groupTab !== 'sets';
   if (groupTab === 'people') $('groupBody').replaceChildren(h('ul', { class: 'people' }, memberNames(group.members)));
-  else {
-    const d = $('groupDay').value, st = $('groupStage').value;
-    const list = sets.filter(s => who.has(s.id) && (!d || s.day === d) && (!st || s.stage === st)).sort(byCount);
-    $('groupBody').replaceChildren(list.length ? h('ol', { class: 'top' }, list.map(s => h('li', {}, h('button', { type: 'button', class: 'pick', style: stageStyle(stageOf(s.stage)), onclick: () => openSet(s) },
-      h('span', { class: 'count' }, String(who.get(s.id).length)),
-      h('span', {}, h('b', {}, s.title), h('small', {}, `${stageOf(s.stage).emoji} ${d ? '' : `${weekday(s.day)} ${+s.day.slice(8)}, `}${times(s)}`)),
-      h('span', { class: 'star', 'aria-hidden': 'true' }, favs.has(s.id) ? '★' : ''))))) : h('p', { class: 'empty' }, t.groupEmpty));
-  }
+  else renderTop();
   renderSheet();
+}
+
+// Tap a set to tick it, tap its count to see who.
+function renderTop() {
+  const d = $('groupDay').value, st = $('groupStage').value, focused = document.activeElement?.dataset?.top;
+  const list = sets.filter(s => who.has(s.id) && (!d || s.day === d) && (!st || s.stage === st)).sort(byCount);
+  for (const id of chosen) if (favs.has(id) || !byId.has(id)) chosen.delete(id);
+  const actions = () => {
+    const fresh = list.filter(s => !favs.has(s.id)), picked = [...chosen].map(id => byId.get(id));
+    $('groupActions').replaceChildren(
+      h('button', { type: 'button', id: 'topSelected', class: 'quiet', disabled: !picked.length, onclick: () => accept(picked) }, t.addSelected(picked.length)),
+      h('button', { type: 'button', id: 'topAll', class: 'solid', disabled: !fresh.length, onclick: () => accept(fresh) }, t.addAllCount(fresh.length)));
+  };
+  const row = s => {
+    const mine = favs.has(s.id), stage = stageOf(s.stage);
+    const text = h('span', {}, h('b', {}, s.title), h('small', {}, `${stage.emoji} ${d ? '' : `${weekday(s.day)} ${+s.day.slice(8)}, `}${times(s)}`), mine && h('small', {}, t.owned));
+    const box = !mine && h('input', { type: 'checkbox', 'data-top': s.id, onchange: e => { chosen[e.target.checked ? 'add' : 'delete'](s.id); actions(); } });
+    if (box) box.checked = chosen.has(s.id);
+    return h('li', { style: stageStyle(stage) },
+      h(mine ? 'div' : 'label', { class: 'pick' }, box || h('span', { class: 'star', 'aria-hidden': 'true' }, '★'), text),
+      h('button', { type: 'button', class: 'count', 'aria-label': t.seeWho(who.get(s.id).length, s.title), onclick: () => openSet(s) }, h('span', {}, `👥 ${who.get(s.id).length}`)));
+  };
+  $('groupBody').replaceChildren(list.length ? h('ol', { class: 'top' }, list.map(row)) : h('p', { class: 'empty' }, t.groupEmpty));
+  actions();
+  if (focused) $('groupBody').querySelector(`[data-top="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function openSet(s) {
@@ -532,29 +574,27 @@ function renderSheet() {
   $('setFav').onclick = () => toggleFav(s);
 }
 
-async function invite() {
-  const url = baseUrl() + buildGroupHash(group.code);
-  if (navigator.share) { navigator.share({ title: t.inviteMessage, text: t.inviteMessage, url }).catch(() => {}); return; }
-  $('groupStatus').textContent = await copy(url) ? t.inviteCopied : url;
-}
-
 async function leaveGroup() {
   const b = $('leaveBtn');
   if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = t.leaveSure; return; }
   b.disabled = true;
-  try {
-    await callGroup({ code: group.code, id: group.id, leave: true });
-    setGroup(null); $('groupDialog').close(); render(); toast(t.left);
-  } catch (e) {
-    if (e.status === 403) { setGroup(null); $('groupDialog').close(); render(); toast(t.left); } else $('groupStatus').textContent = t.groupOffline;
-  }
-  b.disabled = false; b.dataset.sure = ''; b.textContent = t.leave;
+  let error = null;
+  try { await callGroup({ code: group.code, id: group.id, leave: true }); } catch (e) { error = e; }
+  b.disabled = false;
+  toggleMenu('settings', false);
+  if (error && error.status !== 403) { toast(t.groupOffline); return; }
+  setGroup(null); $('groupDialog').close(); render(); toast(t.left);
 }
 
 /* ---------- Language ---------- */
 
 const flag = code => `icons/flag-${code}.svg`;
 
+// In a group the header has less room, so the offline note moves to the settings menu.
+function showStatus() {
+  $('status').textContent = offlineReady && !group ? t.statusOffline : t.status;
+  $('offlineNote').textContent = offlineReady ? t.statusOffline : t.status;
+}
 function applyLanguage() {
   document.documentElement.lang = lang;
   document.title = t.pageTitle;
@@ -562,8 +602,9 @@ function applyLanguage() {
   for (const x of document.querySelectorAll('dialog .x')) x.setAttribute('aria-label', t.close);
   $('days').setAttribute('aria-label', t.daysLabel);
   $('stages').setAttribute('aria-label', t.stagesLabel);
-  $('status').textContent = offlineReady ? t.statusOffline : t.status;
+  showStatus();
   $('langBtn').setAttribute('aria-label', `${t.language}: ${t.label}`);
+  $('settingsBtn').setAttribute('aria-label', t.settings);
   $('langBtn').firstElementChild.src = flag(lang);
   $('langMenu').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
     h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
@@ -574,13 +615,14 @@ function setLanguage(code) {
   save('lang', code);
   $('toast').hidden = true;
   applyLanguage(); render();
-  toggleLangMenu(false);
+  toggleMenu('lang', false);
   $('langBtn').focus();
 }
-function toggleLangMenu(open) {
-  $('langMenu').hidden = !open;
-  $('langBtn').setAttribute('aria-expanded', String(open));
-  if (open) $('langMenu').querySelector('[aria-current]').focus();
+function toggleMenu(name, open) {               // 'lang' or 'settings'
+  $(name + 'Menu').hidden = !open;
+  $(name + 'Btn').setAttribute('aria-expanded', String(open));
+  if (name === 'settings') { $('leaveBtn').dataset.sure = ''; $('leaveBtn').textContent = t.leave; }
+  if (open) ($(name + 'Menu').querySelector('[aria-current]') ?? $(name + 'Menu').querySelector('button')).focus();
 }
 
 /* ---------- Data ---------- */
@@ -621,8 +663,8 @@ async function refresh() {
 async function start() {
   applyLanguage();
   try { useData(await getAll()); } catch { /* refresh() below tries again */ }
-  const now = bahiaNow(), today = festivalDay(now);
-  goTo(days.includes(today) ? today : days.find(d => d > today) ?? days[0], true);
+  try { history.scrollRestoration = 'manual'; } catch { /* not important */ }
+  goToNow();
   readHash();
   refresh();
   sync();
@@ -631,20 +673,22 @@ async function start() {
       await navigator.serviceWorker.register('sw.js');
       await navigator.serviceWorker.ready;
       offlineReady = true;
-      $('status').textContent = t.statusOffline;
+      showStatus();
     } catch { /* still works online */ }
   }
 }
 
 /* ---------- Events ---------- */
 
-$('langBtn').onclick = () => toggleLangMenu($('langMenu').hidden);
-// A tap outside only closes the menu; it doesn't also favorite the set underneath.
-document.addEventListener('click', e => {
-  if ($('langMenu').hidden || e.target.closest('#lang')) return;
-  e.preventDefault(); e.stopPropagation(); toggleLangMenu(false);
-}, true);
-$('lang').onkeydown = e => { if (e.key === 'Escape' && !$('langMenu').hidden) { toggleLangMenu(false); $('langBtn').focus(); } };
+for (const name of ['lang', 'settings']) {
+  $(name + 'Btn').onclick = () => toggleMenu(name, $(name + 'Menu').hidden);
+  // A tap outside only closes the menu; it doesn't also favorite the set underneath.
+  document.addEventListener('click', e => {
+    if ($(name + 'Menu').hidden || e.target.closest('#' + name)) return;
+    e.preventDefault(); e.stopPropagation(); toggleMenu(name, false);
+  }, true);
+  $(name).onkeydown = e => { if (e.key === 'Escape' && !$(name + 'Menu').hidden) { toggleMenu(name, false); $(name + 'Btn').focus(); } };
+}
 $('onlyFavs').onclick = () => setOnlyFavs(!onlyFavs);
 $('openShare').onclick = openShare;
 $('shareName').oninput = updateShareUrl;
@@ -677,7 +721,6 @@ $('groupBtn').onclick = openGroup;
 $('tabSets').onclick = () => { groupTab = 'sets'; renderGroup(); $('groupBody').scrollTop = 0; };
 $('tabPeople').onclick = () => { groupTab = 'people'; renderGroup(); $('groupBody').scrollTop = 0; };
 $('groupDay').onchange = $('groupStage').onchange = () => { renderGroup(); $('groupBody').scrollTop = 0; };
-$('inviteBtn').onclick = invite;
 $('leaveBtn').onclick = leaveGroup;
 $('joinForm').onsubmit = e => { e.preventDefault(); submitJoin(); };
 $('joinDialog').addEventListener('close', () => { joining = null; });
@@ -695,7 +738,13 @@ addEventListener('hashchange', readHash);
 addEventListener('storage', e => { if (e.key === 'up19.favorites' || e.key === null) { favs = readFavs(); render(); renderIncoming(); } });
 addEventListener('storage', e => { if (GROUP_API && (e.key === 'up19.group' || e.key === null)) { group = load('group', null); render(); } });
 addEventListener('online', () => { refresh(); sync(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); sync(); } else if (group && pending()) sync(); });
+let hiddenAt = Date.now();
+document.addEventListener('visibilitychange', () => { 
+  if (document.hidden) { hiddenAt = Date.now(); if (group && pending()) sync(); return; }
+  // Phones keep the app open for days. After a real break, start from now again.
+  if (Date.now() - hiddenAt > 20 * 60000 && !document.querySelector('dialog[open]')) goToNow(); else render();
+  refresh(); sync();
+});
 setInterval(() => { if (!document.hidden && sets.length) renderNow(); }, 60000);
 setInterval(() => { if (!document.hidden) sync(); }, 5 * 60000);
 function renderNow() { if (!document.activeElement?.matches?.('.set')) renderTimeline(); }

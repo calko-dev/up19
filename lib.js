@@ -118,8 +118,6 @@ export function splitKnown(ids, byId) {
 
 /* ---------- Group picks ---------- */
 
-export const buildGroupHash = code => `#group=${code}`;
-
 // Like parseShare: accepts a hash, a full link, or a whole chat message.
 export function parseGroup(text) {
   const m = /(?:^|\s|#|%23)group(?:=|%3D)([a-z0-9]{8,64})(?![a-z0-9])/i.exec(text || '');

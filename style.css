@@ -31,20 +31,25 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px 14px; }
 h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
 #status { flex: 1; text-align: right; font-size: 13px; line-height: 1.2; color: var(--mist); }
-#lang { position: relative; }
+.drop { position: relative; }
+#settings { margin-left: -4px; }
 #lang img { display: block; border-radius: 3px; }
-#langBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
-#langBtn[aria-expanded=true] { background: var(--sea-line); }
-#langMenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
-#langMenu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 8px; text-align: left; }
+#langBtn, #settingsBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
+#langBtn[aria-expanded=true], #settingsBtn[aria-expanded=true] { background: var(--sea-line); }
+.menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
+#settingsMenu { right: auto; left: 0; }
+#settingsMenu p { padding: 8px 12px 4px; font-size: 14px; }
+.menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 8px; text-align: left; }
 #langMenu button span:nth-child(2) { flex: 1; }
 #langMenu [aria-current] { font-weight: 700; background: #cfe6ea; }
-#langMenu :focus-visible { outline-color: var(--sea); outline-offset: -3px; }
+.menu :focus-visible { outline-color: var(--sea); outline-offset: -3px; }
 #days { display: flex; padding: 0 8px; overflow-x: auto; scrollbar-width: none; }
 #days button { flex: 1 0 43px; min-height: 52px; border-radius: 10px; display: grid; place-content: center; text-align: center; position: relative; color: var(--mist); font-size: 12px; line-height: 1.2; }
 #days b { display: block; font: 700 19px/1.1 Anybody, system-ui; color: var(--foam); }
 #days [aria-current] { background: var(--sun); color: var(--ink); }
 #days [aria-current] b { color: var(--ink); }
+#days small { display: block; height: 13px; font-size: 11px; font-weight: 700; line-height: 13px; color: var(--sun); }
+#days [aria-current] small { color: var(--ink); }
 #days .dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--alert); }
 #days [aria-current] .dot { background: #b3261e; }
 #days .today { text-decoration: underline; text-underline-offset: 3px; }
@@ -62,7 +67,8 @@ main { flex: 1; display: flex; flex-direction: column; }
 
 /* Timeline: the background is the Bahia sky at each hour (set in app.js) */
 #timeline { flex: 1; position: relative; display: flex; flex-direction: column; }
-.sky { overflow-x: auto; flex: 1; }
+/* Sideways only. With the default, a few spare pixels made this a second vertical scroller that swallowed swipes. */
+.sky { overflow: auto hidden; flex: 1; }
 .grid { position: relative; max-width: 860px; margin: 0 auto; }
 .hour { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid rgb(255 255 255 / .35); color: var(--ink); }
 .hour span { position: sticky; left: 0; display: inline-block; width: var(--gutter); padding: 3px 0 0 8px; font: 600 13px/1 Anybody, system-ui; font-variant-numeric: tabular-nums; }
@@ -151,8 +157,10 @@ select { font: inherit; width: 100%; min-height: 44px; min-width: 0; background:
 #groupBody { flex: 1 1 auto; align-content: start; min-height: 200px; }
 #groupStatus { padding: 8px 18px; }
 .top, .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-button.pick { width: 100%; text-align: left; grid-template-columns: 34px 1fr 24px; }
-.count { font: 800 22px/1 Anybody, system-ui; text-align: center; color: var(--sun); font-variant-numeric: tabular-nums; }
+.top li { display: flex; background: var(--sea-deep); border-radius: 8px; }
+.top .pick { flex: 1; min-width: 0; }
+.count { flex: none; min-width: 66px; display: grid; place-content: center; }
+.count span { padding: 8px 10px; border-radius: 14px; background: var(--sea-line); font-weight: 700; font-size: 14px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .person { width: 100%; min-height: 48px; padding: 4px 12px 4px 6px; display: flex; align-items: center; gap: 10px; text-align: left; border-radius: 24px; background: var(--sea-deep); }
 .person i { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-content: center; background: var(--sea-line); font-style: normal; font-weight: 700; }
 .person b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }

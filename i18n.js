@@ -89,7 +89,8 @@ export const LANGUAGES = {
     seeWho: (c, title) => `${title}: see who favorited it, ${n(c, 'person', 'people')}`,
     you: name => `${name} (you)`, pickCount: c => n(c, 'favorite', 'favorites'),
     addFav: 'Add to my favorites', removeFav: 'Remove from my favorites',
-    invite: 'Invite', inviteMessage: 'Join our UP19 group to see who is going to which set', inviteCopied: 'Invite link copied',
+    settings: 'Settings', inGroupAs: name => `In the group as ${name}`,
+    addAllCount: c => `Add all (${c})`, dayFavs: c => n(c, 'favorite', 'favorites'),
     leave: 'Leave group', leaveSure: 'Tap again to leave', left: 'You left the group',
   },
 
@@ -174,7 +175,8 @@ export const LANGUAGES = {
     seeWho: (c, title) => `${title}: ver quem favoritou, ${n(c, 'pessoa', 'pessoas')}`,
     you: name => `${name} (você)`, pickCount: c => n(c, 'favorito', 'favoritos'),
     addFav: 'Adicionar aos favoritos', removeFav: 'Tirar dos favoritos',
-    invite: 'Convidar', inviteMessage: 'Entre no nosso grupo do UP19 para ver quem vai em cada set', inviteCopied: 'Link do convite copiado',
+    settings: 'Configurações', inGroupAs: name => `No grupo como ${name}`,
+    addAllCount: c => `Adicionar todos (${c})`, dayFavs: c => n(c, 'favorito', 'favoritos'),
     leave: 'Sair do grupo', leaveSure: 'Toque de novo para sair', left: 'Você saiu do grupo',
   },
 };
