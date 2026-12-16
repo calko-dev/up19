@@ -880,6 +880,7 @@ function applyLanguage() {
   $('languages').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
     h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
       h('img', { src: flag(code), alt: '', width: 20, height: 14 }), h('span', {}, l.label), code === lang && h('span', { 'aria-hidden': 'true' }, '✓'))));
+  $('settingsBtn').setAttribute('aria-label', t.settings);
   $('searchBtn').setAttribute('aria-label', t.searchSets);
   $('searchText').setAttribute('aria-label', t.searchSets);
   $('searchText').placeholder = t.searchHint;
