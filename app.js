@@ -1,0 +1,452 @@
+import {
+  parseCsv, toSets, findClashes, clock, duration, dateOf, bahiaNow, festivalDay,
+  buildShareHash, parseShare, splitKnown, cleanName,
+} from './lib.js';
+import { LANGUAGES, detectLanguage } from './i18n.js';
+
+const DATA_CACHE = 'up19-data';               // same name in sw.js
+const DATA = ['data/sets.csv', 'data/stages.json'];
+const PX = 1.15;                              // timeline pixels per minute
+const GAP_MIN = 90, GAP_PX = 46;              // longer empty stretches are folded up
+const GUTTER = 50, COL_MIN = 132;
+const $ = id => document.getElementById(id);
+
+/* ---------- Saved on this device ---------- */
+
+const memory = {};                            // fallback when storage is blocked
+function load(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem('up19.' + key)); return v ?? fallback; } catch { return memory[key] ?? fallback; }
+}
+function save(key, value) {
+  memory[key] = value;
+  try { localStorage.setItem('up19.' + key, JSON.stringify(value)); return true; } catch { return false; }
+}
+const readFavs = () => { const v = load('favorites', []); return new Set(Array.isArray(v) ? v : []); };
+// Always start from what is stored now, so another open tab can't lose picks.
+// IDs missing from the current schedule are kept in case the set comes back.
+function changeFavs(fn) {
+  const next = readFavs(); fn(next);
+  favs = next;
+  if (!save('favorites', [...next])) toast(t.storageBlocked);
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+/* ---------- State ---------- */
+
+let sets = [], byId = new Map(), stages = [], days = [], raw = [];
+let favs = readFavs();
+let hidden = new Set(load('hiddenStages', []));
+let onlyFavs = load('onlyFavs', false) === true;
+let day = null;
+let offlineReady = false;
+let lang = load('lang', null);                // only saved once someone picks one
+if (!LANGUAGES[lang]) lang = detectLanguage(navigator.languages ?? [navigator.language]);
+let t = LANGUAGES[lang];                      // the words in the current language
+let incoming = null;                          // { name, ids, selected }
+
+/* ---------- Helpers ---------- */
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter(k => k != null && k !== false));
+  return el;
+}
+const fmt = (date, opts) => new Intl.DateTimeFormat(t.dates, { timeZone: 'UTC', ...opts }).format(new Date(date + 'T00:00Z')).replaceAll('.', '');
+const dur = mins => duration(mins).replace(/m$/, t.minutes);
+const longDay = d => fmt(d, { weekday: 'long', day: 'numeric', month: 'short' });
+const weekday = d => fmt(d, { weekday: 'short' });
+const times = s => `${clock(s.start)}–${clock(s.end)}${dateOf(s.start) !== s.day ? ` ${weekday(dateOf(s.start))}` : ''}`;
+const overlapText = c => t.overlap(dur(c.end - c.start));
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const tint = hex => `rgb(${rgb(hex).map(v => Math.round(v * .3 + 255 * .7))})`;
+const onColor = hex => { const [r, g, b] = rgb(hex); return r * .299 + g * .587 + b * .114 > 105 ? '#0b2230' : '#ffffff'; };
+const stageOf = name => stages.find(s => s.name === name);
+const stageStyle = s => ({ '--c': s.color, '--on': onColor(s.color), '--tint': tint(s.color) });
+
+let toastTimer;
+function toast(text, action, fn) {
+  const [span, btn] = $('toast').children;
+  span.textContent = text;
+  btn.hidden = !action; btn.textContent = action || '';
+  btn.onclick = () => { $('toast').hidden = true; fn?.(); };
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+
+const favSets = () => sets.filter(s => favs.has(s.id));
+
+function toggleFav(s) {
+  const adding = !favs.has(s.id);
+  const top = () => document.querySelector(`.set[data-id="${s.id}"]`)?.getBoundingClientRect().top;
+  const before = top();
+  $('toast').hidden = true;
+  changeFavs(f => (adding ? f.add(s.id) : f.delete(s.id)));
+  render();
+  const after = top();                        // the clash banner may have come or gone above it
+  if (after != null && after !== before) scrollBy(0, after - before);
+  if (adding) {
+    const hits = findClashes(favSets()).filter(c => c.a === s || c.b === s);
+    if (hits.length === 1) toast(t.clashesWith((hits[0].a === s ? hits[0].b : hits[0].a).title, dur(hits[0].end - hits[0].start)));
+    else if (hits.length) toast(t.clashesWithMany(hits.length));
+  } else toast(t.removed(s.title), t.undo, () => { changeFavs(f => f.add(s.id)); render(); });
+}
+
+/* ---------- Timeline ---------- */
+
+// Sky colors by minutes since midnight. Late December in Pratigi: sunrise about 05:10, sunset about 18:05.
+const SKY = [[0, '#141f4a'], [255, '#1b2a5c'], [290, '#5a4a86'], [312, '#f2997c'], [365, '#ffd9a8'], [480, '#bfe7ee'], [720, '#93d6e6'],
+  [990, '#b5e3e6'], [1050, '#ffcf8f'], [1088, '#f0836c'], [1130, '#6a4a8c'], [1190, '#222f66'], [1440, '#141f4a']];
+const isDark = m => { const t = m % 1440; return t < 300 || t >= 1110; };
+
+function layout(list) {
+  // Busy stretches keep their real length; long empty ones become a short fold.
+  const runs = [];
+  for (const s of list) {
+    const last = runs.at(-1);
+    if (last && s.start - last.end < GAP_MIN) last.end = Math.max(last.end, s.end);
+    else runs.push({ start: s.start, end: s.end });
+  }
+  const knots = []; let y = 14;
+  const gaps = [];
+  runs.forEach((r, i) => {
+    if (i) { gaps.push({ start: runs[i - 1].end, end: r.start, y }); y += GAP_PX; }
+    knots.push([r.start, y]); y += (r.end - r.start) * PX; knots.push([r.end, y]);
+  });
+  const at = m => {
+    if (m <= knots[0][0]) return knots[0][1] - (knots[0][0] - m) * PX;
+    for (let i = 1; i < knots.length; i++) {
+      const [a, ya] = knots[i - 1], [b, yb] = knots[i];
+      if (m <= b) return ya + (m - a) / (b - a) * (yb - ya);
+    }
+    return y + (m - knots.at(-1)[0]) * PX;
+  };
+  return { runs, gaps, at, start: runs[0].start, end: runs.at(-1).end, height: y + 20 };
+}
+
+function sky(l) {
+  const base = Math.floor(l.start / 1440) * 1440, stops = [];
+  for (let d = 0; d <= 1440; d += 1440) for (const [m, c] of SKY) stops.push(`${c} ${l.at(base + d + m).toFixed(1)}px`);
+  return `linear-gradient(${stops.join(',')})`;
+}
+
+function renderTimeline() {
+  const visible = stages.filter(s => !hidden.has(s.name));
+  let list = sets.filter(s => s.day === day && !hidden.has(s.stage));
+  if (onlyFavs) list = list.filter(s => favs.has(s.id));
+  const box = $('timeline');
+  const left = box.querySelector('.sky')?.scrollLeft ?? 0;
+  if (!list.length) {
+    box.replaceChildren(h('div', { class: 'empty' },
+      !sets.length ? t.loadFailed
+        : !visible.length ? h('div', {}, t.stagesOff, h('br'), h('button', { class: 'solid', onclick: () => { hidden.clear(); save('hiddenStages', []); render(); } }, t.showStages))
+          : onlyFavs ? h('div', {}, t.noFavs(longDay(day), hidden.size > 0), h('br'), h('button', { class: 'solid', onclick: () => setOnlyFavs(false) }, t.showSets))
+            : t.noSets(longDay(day))));
+    return;
+  }
+  const cols = visible.filter(v => list.some(s => s.stage === v.name));
+  const clashing = new Set(findClashes(favSets()).flatMap(c => [c.a.id, c.b.id]));
+  const l = layout(list), kids = [];
+
+  for (let m = Math.ceil(l.start / 60) * 60; m <= l.end; m += 60) {
+    if (!l.runs.some(r => m >= r.start && m <= r.end)) continue;
+    const midnight = m % 1440 === 0;
+    kids.push(h('div', { class: `hour${isDark(m) ? ' dark' : ''}${midnight ? ' midnight' : ''}`, style: { top: `${l.at(m)}px` } },
+      h('span', {}, clock(m), midnight && h('em', {}, fmt(dateOf(m), { weekday: 'short', day: 'numeric' })))));
+  }
+  for (const g of l.gaps) kids.push(h('div', { class: `gap${isDark((g.start + g.end) / 2) ? ' dark' : ''}`, style: { top: `${g.y + 6}px`, height: `${GAP_PX - 12}px` } },
+    (onlyFavs ? t.free : t.withoutSets)(dur(g.end - g.start))));
+
+  for (const s of list) {
+    const st = stageOf(s.stage), i = cols.indexOf(st), on = favs.has(s.id), height = l.at(s.end) - l.at(s.start) - 3;
+    const clash = on && clashing.has(s.id), w = `(100% - ${GUTTER + 6}px) / ${cols.length}`;
+    kids.push(h('button', {
+      class: `set${height < 50 ? ' short' : ''}`, 'data-id': s.id, 'aria-pressed': s.id ? String(on) : null, disabled: !s.id,
+      'aria-label': `${s.title}, ${s.stage}, ${times(s)}${clash ? `, ${t.clashesWithFavorite}` : ''}`,
+      style: { ...stageStyle(st), top: `${l.at(s.start) + 1}px`, height: `${height}px`, left: `calc(${GUTTER}px + ${w} * ${i})`, width: `calc(${w} - 5px)` },
+      onclick: () => toggleFav(s),
+    },
+    h('span', { class: 't' }, `${st.emoji} ${clock(s.start)}–${clock(s.end)}`),
+    h('span', { class: 'n' }, s.title),
+    s.id && h('span', { class: 's', 'aria-hidden': 'true' }, on ? '★' : '☆'),
+    clash && h('span', { class: 'w' }, height < 50 ? '⚠' : `⚠ ${t.clash}`)));
+  }
+  const now = bahiaNow();
+  if (now >= l.start && now <= l.end) kids.push(h('div', { class: 'now', style: { top: `${l.at(now)}px` } }, h('span', {}, t.now)));
+
+  const wrap = h('div', { class: 'sky', style: { background: sky(l) } },
+    h('div', { class: 'grid', style: { height: `${l.height}px`, 'min-width': `${GUTTER + 6 + cols.length * COL_MIN}px` } }, kids));
+  box.replaceChildren(wrap);
+  wrap.scrollLeft = left;
+}
+
+function render() {
+  const focused = document.activeElement?.dataset?.id;
+  const clashes = findClashes(favSets()), today = festivalDay(bahiaNow());
+  $('days').replaceChildren(...days.map(d => {
+    const clash = clashes.some(c => c.a.day === d);
+    return h('button', { 'aria-current': d === day && 'date', 'aria-label': `${longDay(d)}${d === today ? `, ${t.today}` : ''}${clash ? `, ${t.hasClashes}` : ''}`, onclick: () => { goTo(d); } },
+      h('span', { class: d === today && 'today' }, weekday(d)), h('b', {}, String(+d.slice(8))), clash && h('i', { class: 'dot' }));
+  }));
+  $('stages').replaceChildren(...stages.map(s => h('button', {
+    'aria-pressed': String(!hidden.has(s.name)), style: stageStyle(s),
+    onclick: e => {
+      hidden.has(s.name) ? hidden.delete(s.name) : hidden.add(s.name);
+      save('hiddenStages', [...hidden]);
+      const i = [...$('stages').children].indexOf(e.currentTarget), x = $('stages').scrollLeft;
+      render(); $('stages').scrollLeft = x; $('stages').children[i].focus({ preventScroll: true });
+    },
+  }, h('span', {}, s.emoji), ` ${s.name}`)));
+  $('onlyFavs').setAttribute('aria-checked', String(onlyFavs));
+  $('favCount').textContent = favSets().length;
+
+  const here = clashes.filter(c => c.a.day === day), open = $('clashes').querySelector('details')?.open;
+  $('clashes').replaceChildren(...(here.length ? [h('details', { open }, h('summary', {}, `⚠ ${t.dayClashes(here.length)}`),
+    h('ul', {}, here.map(c => h('li', {}, h('b', {}, t.list(c.a.title, c.b.title)), h('br'), `${clock(c.start)}–${clock(c.end)}, ${overlapText(c)}`))))] : []));
+  renderTimeline();
+  if (focused) document.querySelector(`.set[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function goTo(d, showNow = false) {
+  day = d; render();
+  const now = showNow && document.querySelector('.now');
+  scrollTo(0, now ? Math.max(0, now.getBoundingClientRect().top + scrollY - $('top').offsetHeight - 90) : 0);
+  $('days').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function setOnlyFavs(on) { onlyFavs = on; save('onlyFavs', on); $('toast').hidden = true; render(); scrollTo(0, 0); }
+
+/* ---------- Share my picks ---------- */
+
+const baseUrl = () => location.href.split(/[?#]/)[0];
+function updateShareUrl() {
+  $('shareUrl').value = baseUrl() + buildShareHash(favSets().map(s => s.id), $('shareName').value);
+  $('copyLink').textContent = t.copyLink;
+}
+async function copy(text, field) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    if (!field) return false;
+    field.focus(); field.select();
+    try { return document.execCommand('copy'); } catch { return false; }
+  }
+}
+function openShare() {
+  const n = favSets().length;
+  if (!n) return toast(t.shareEmpty);
+  $('shareCount').textContent = t.shareCount(n);
+  $('shareName').value = load('name', '');
+  $('nativeShare').hidden = !navigator.share;
+  $('copyLink').className = navigator.share ? 'quiet' : 'solid';
+  updateShareUrl();
+  $('shareDialog').showModal();
+}
+const saveName = () => save('name', cleanName($('shareName').value));
+
+/* ---------- Receiving picks ---------- */
+
+function receive(share) {
+  incoming = { ...share, hash: location.hash, selected: new Set() };
+  renderIncoming();
+  if (!$('incoming').open) $('incoming').showModal();
+  $('incomingBody').scrollTop = 0;
+}
+
+function renderIncoming() {
+  if (!incoming) return;
+  const { known, unknown } = splitKnown(incoming.ids, byId);
+  const list = known.map(id => byId.get(id)).sort((a, b) => a.start - b.start);
+  const fresh = list.filter(s => !favs.has(s.id)), mine = list.length - fresh.length;
+  $('incomingTitle').textContent = t.picksFrom(incoming.name);
+
+  const row = s => {
+    const has = favs.has(s.id), st = stageOf(s.stage);
+    const hits = has ? [] : findClashes([...favSets(), s]).filter(c => c.a === s || c.b === s).map(c => (c.a === s ? c.b : c.a).title);
+    const text = h('span', {}, h('b', {}, s.title), h('small', {}, `${st.emoji} ${s.stage}, ${times(s)}`),
+      has && h('small', {}, t.owned), hits.length > 0 && h('small', { class: 'warn' }, `⚠ ${t.clashesWithYour(hits.reduce(t.list))}`));
+    if (has) return h('li', {}, h('div', { class: 'pick', 'data-pick': s.id, style: stageStyle(st) }, h('span', { class: 'star', 'aria-hidden': 'true' }, '★'), text));
+    const box = h('input', { type: 'checkbox', onchange: e => { incoming.selected[e.target.checked ? 'add' : 'delete'](s.id); actions(); } });
+    box.checked = incoming.selected.has(s.id);
+    return h('li', {}, h('label', { class: 'pick', 'data-pick': s.id, style: stageStyle(st) }, box, text));
+  };
+  const summary = !list.length ? t.noneKnown
+    : !fresh.length ? t.allOwned(list.length)
+      : t.summary(list.length, mine);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  $('incomingBody').replaceChildren(h('p', {}, summary),
+    ...(unknown.length && list.length ? [h('p', { class: 'hint' }, t.skipped(unknown.length))] : []),
+    ...days.filter(d => list.some(s => s.day === d)).flatMap(d => [h('h3', {}, longDay(d)), h('ul', {}, list.filter(s => s.day === d).map(row))]),
+    ...(!standalone && fresh.length ? [h('p', { class: 'hint' }, t.homeScreen,
+      h('button', { type: 'button', style: { 'text-decoration': 'underline', 'min-height': '32px' }, onclick: async e => {
+        const b = e.currentTarget;
+        b.textContent = await copy(baseUrl() + buildShareHash(incoming.ids, incoming.name)) ? t.copied : t.copyFromBar;
+      } }, t.copyLink))] : []));
+
+  function actions() {
+    const n = fresh.filter(s => incoming.selected.has(s.id)).length;
+    $('incomingActions').replaceChildren(...(fresh.length ? [
+      h('button', { type: 'button', id: 'addSelected', class: 'quiet', disabled: !n, onclick: () => accept(fresh.filter(s => incoming.selected.has(s.id))) }, t.addSelected(n)),
+      h('button', { type: 'button', id: 'addAll', class: 'solid', onclick: () => accept(fresh) }, t.addAll),
+    ] : [h('button', { type: 'button', class: 'solid', onclick: () => $('incoming').close() }, t.close)]));
+  }
+  actions();
+}
+
+function accept(list) {                       // only ever adds
+  changeFavs(f => list.forEach(s => f.add(s.id)));
+  $('incoming').close();
+  goTo(list[0].day);
+  const n = findClashes(favSets()).filter(c => list.includes(c.a) || list.includes(c.b)).length;
+  toast(t.added(list.length, n));
+}
+
+function readHash() {
+  if (!/picks=/i.test(location.hash)) return;
+  const share = parseShare(location.hash);
+  if (share) receive(share);
+  else { clearHash(); toast(t.emptyLink); }
+}
+const clearHash = () => history.replaceState(null, '', location.pathname + location.search);
+
+/* ---------- Language ---------- */
+
+const flag = code => `icons/flag-${code}.svg`;
+
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  document.title = t.pageTitle;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n];
+  for (const x of document.querySelectorAll('dialog .x')) x.setAttribute('aria-label', t.close);
+  $('days').setAttribute('aria-label', t.daysLabel);
+  $('stages').setAttribute('aria-label', t.stagesLabel);
+  $('status').textContent = offlineReady ? t.statusOffline : t.status;
+  $('langBtn').setAttribute('aria-label', `${t.language}: ${t.label}`);
+  $('langBtn').firstElementChild.src = flag(lang);
+  $('langMenu').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
+    h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
+      h('img', { src: flag(code), alt: '', width: 28, height: 20 }), h('span', {}, l.label), code === lang && h('span', { 'aria-hidden': 'true' }, '✓'))));
+}
+function setLanguage(code) {
+  lang = code; t = LANGUAGES[code];
+  save('lang', code);
+  $('toast').hidden = true;
+  applyLanguage(); render();
+  toggleLangMenu(false);
+  $('langBtn').focus();
+}
+function toggleLangMenu(open) {
+  $('langMenu').hidden = !open;
+  $('langBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('langMenu').querySelector('[aria-current]').focus();
+}
+
+/* ---------- Data ---------- */
+
+function useData([csv, stageJson]) {
+  const nextSets = toSets(parseCsv(csv)), list = JSON.parse(stageJson);
+  if (!nextSets.length || !Array.isArray(list)) throw new Error('bad data');
+  raw = [csv, stageJson];
+  sets = nextSets;
+  byId = new Map(sets.filter(s => s.id).map(s => [s.id, s]));
+  stages = list.map(s => ({ emoji: '🎵', ...s, color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#90A4AE' }));
+  // A stage used in the CSV but missing from stages.json still shows up, in grey.
+  for (const name of new Set(sets.map(s => s.stage))) if (!stageOf(name)) stages.push({ name, emoji: '🎵', color: '#90A4AE' });
+  days = [...new Set(sets.map(s => s.day))].sort();
+}
+const getAll = async (suffix = '') => Promise.all(DATA.map(async u => {
+  const r = await fetch(u + suffix, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`${u}: ${r.status}`);
+  return r.text();
+}));
+
+// The saved copy shows first; then look for newer set times whenever there is a connection.
+let checked = 0;
+async function refresh() {
+  if (Date.now() - checked < 60000) return;
+  checked = Date.now();
+  try {
+    const next = await getAll('?fresh'), changed = next.some((text, i) => text !== raw[i]), had = sets.length;
+    if (changed) useData(next);               // throws on a wifi login page, so that is never saved
+    if ('caches' in window) {
+      const c = await caches.open(DATA_CACHE);
+      await Promise.all(DATA.map((u, i) => c.put(u, new Response(next[i], { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))));
+    }
+    if (changed) { if (!days.includes(day)) day = days[0]; render(); renderIncoming(); if (had) toast(t.updated); }
+  } catch { checked = 0; }
+}
+
+async function start() {
+  applyLanguage();
+  try { useData(await getAll()); } catch { /* refresh() below tries again */ }
+  const now = bahiaNow(), today = festivalDay(now);
+  goTo(days.includes(today) ? today : days.find(d => d > today) ?? days[0], true);
+  readHash();
+  refresh();
+  if ('serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      offlineReady = true;
+      $('status').textContent = t.statusOffline;
+    } catch { /* still works online */ }
+  }
+}
+
+/* ---------- Events ---------- */
+
+$('langBtn').onclick = () => toggleLangMenu($('langMenu').hidden);
+// A tap outside only closes the menu; it doesn't also favorite the set underneath.
+document.addEventListener('click', e => {
+  if ($('langMenu').hidden || e.target.closest('#lang')) return;
+  e.preventDefault(); e.stopPropagation(); toggleLangMenu(false);
+}, true);
+$('lang').onkeydown = e => { if (e.key === 'Escape' && !$('langMenu').hidden) { toggleLangMenu(false); $('langBtn').focus(); } };
+$('onlyFavs').onclick = () => setOnlyFavs(!onlyFavs);
+$('openShare').onclick = openShare;
+$('shareName').oninput = updateShareUrl;
+$('shareName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
+$('shareUrl').onfocus = e => e.target.select();
+$('copyLink').onclick = async () => { saveName(); $('copyLink').textContent = await copy($('shareUrl').value, $('shareUrl')) ? t.copied : t.copyManually; };
+$('nativeShare').onclick = () => {
+  saveName(); const n = cleanName($('shareName').value);
+  navigator.share({ title: t.shareMessage(n), url: $('shareUrl').value }).catch(() => {});
+};
+$('openImport').onclick = () => {
+  $('importText').value = ''; $('importError').textContent = '';
+  $('pasteBtn').hidden = !navigator.clipboard?.readText;
+  $('importDialog').showModal();
+};
+$('importText').oninput = () => { $('importError').textContent = ''; };
+$('pasteBtn').onclick = async () => {
+  try { $('importText').value = await navigator.clipboard.readText(); $('importForm').requestSubmit(); } catch { $('importText').focus(); }
+};
+$('importForm').onsubmit = e => {
+  e.preventDefault();
+  const share = parseShare($('importText').value.trim());
+  if (!share) { $('importError').textContent = t.importError; return; }
+  $('importDialog').close();
+  receive(share);
+};
+for (const d of document.querySelectorAll('dialog')) {
+  d.querySelector('.x').addEventListener('click', e => { e.preventDefault(); d.close(); });
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+}
+$('incoming').addEventListener('close', () => {
+  if ($('incoming').open) return;             // another link already reopened it
+  const hash = incoming?.hash;
+  incoming = null;
+  if (hash && location.hash === hash) clearHash();   // leave a newer link alone
+});
+addEventListener('hashchange', readHash);
+addEventListener('storage', e => { if (e.key === 'up19.favorites' || e.key === null) { favs = readFavs(); render(); renderIncoming(); } });
+addEventListener('online', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); } });
+setInterval(() => { if (!document.hidden && sets.length) renderNow(); }, 60000);
+function renderNow() { if (!document.activeElement?.matches?.('.set')) renderTimeline(); }
+
+start();

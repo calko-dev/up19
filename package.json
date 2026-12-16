@@ -1,0 +1,10 @@
+{
+  "name": "up19-set-times",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "import": "node tools/import-csv.js",
+    "test": "node --test"
+  }
+}

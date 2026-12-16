@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Horários do UP19</title>
+<meta name="description" content="Planeje seu Universo Paralello 19: horários por dia, favoritos e conflitos. Funciona offline.">
+<meta name="theme-color" content="#0d3b4f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="UP19">
+<link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="inner">
+    <div class="brand"><h1>UP19</h1><p id="status">Horário da Bahia</p>
+      <div id="lang">
+        <button id="langBtn" aria-expanded="false" aria-controls="langMenu"><img src="icons/flag-pt-BR.svg" alt="" width="28" height="20"></button>
+        <div id="langMenu" hidden></div>
+      </div>
+    </div>
+    <nav id="days" aria-label="Dias do festival"></nav>
+    <div id="stages" role="group" aria-label="Palcos"></div>
+  </div>
+</header>
+
+<main>
+  <div id="clashes"></div>
+  <div id="timeline"><p class="empty" data-i18n="loading">Carregando horários…</p></div>
+</main>
+
+<footer id="bar">
+  <div class="inner">
+    <button id="onlyFavs" role="switch" aria-checked="false"><span class="track"></span><span><span data-i18n="onlyFavs">Só favoritos</span> <b id="favCount">0</b></span></button>
+    <button id="openImport" class="quiet" data-i18n="openImport">Colar link</button>
+    <button id="openShare" class="solid" data-i18n="openShare">Compartilhar</button>
+  </div>
+</footer>
+
+<div id="toast" role="status" hidden><span></span><button hidden></button></div>
+
+<dialog id="shareDialog" aria-labelledby="shareTitle">
+  <form method="dialog">
+    <div class="head"><h2 id="shareTitle" data-i18n="shareTitle">Compartilhar favoritos</h2><button class="x" aria-label="Fechar">✕</button></div>
+    <div class="body" id="shareBody">
+      <p id="shareCount"></p>
+      <label><span data-i18n="yourName">Seu nome (opcional)</span><input id="shareName" maxlength="40" autocomplete="nickname" enterkeyhint="done"></label>
+      <label><span data-i18n="link">Link</span><input id="shareUrl" readonly></label>
+      <p class="hint" data-i18n="shareHint">O link guarda uma cópia dos seus favoritos de agora. Se mudar algo, envie um novo.</p>
+    </div>
+    <div class="actions" id="shareActions">
+      <button type="button" id="copyLink" class="quiet" data-i18n="copyLink">Copiar link</button>
+      <button type="button" id="nativeShare" class="solid" data-i18n="shareLink" hidden>Compartilhar link</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="importDialog" aria-labelledby="importTitle">
+  <form id="importForm">
+    <div class="head"><h2 id="importTitle" data-i18n="importTitle">Colar um link</h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+    <div class="body">
+      <p data-i18n="importIntro">Recebeu os favoritos de alguém? Cole o link ou a mensagem inteira com o link.</p>
+      <label><span data-i18n="sharedLink">Link recebido</span><textarea id="importText" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="importError"></textarea></label>
+      <p id="importError" class="error" role="alert"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="pasteBtn" class="quiet" data-i18n="paste" hidden>Colar</button>
+      <button class="solid" data-i18n="seePicks">Ver favoritos</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="incoming" aria-labelledby="incomingTitle">
+  <div class="head"><h2 id="incomingTitle"></h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+  <div class="body" id="incomingBody"></div>
+  <div class="actions" id="incomingActions"></div>
+</dialog>
+
+<noscript><p class="empty">Esta página precisa de JavaScript para mostrar os horários.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
