@@ -1,8 +1,10 @@
 import {
   parseCsv, toSets, findClashes, clock, duration, dateOf, bahiaNow, festivalDay,
   buildShareHash, parseShare, splitKnown, cleanName,
+  buildGroupHash, parseGroup, diffPicks, mergePicks, tally,
 } from './lib.js';
 import { LANGUAGES, detectLanguage } from './i18n.js';
+import { GROUP_API } from './config.js';
 
 const DATA_CACHE = 'up19-data';               // same name in sw.js
 const DATA = ['data/sets.csv', 'data/stages.json'];
@@ -29,6 +31,7 @@ function changeFavs(fn) {
   favs = next;
   if (!save('favorites', [...next])) toast(t.storageBlocked);
   navigator.storage?.persist?.().catch(() => {});
+  queueSync();
 }
 
 /* ---------- State ---------- */
@@ -167,6 +170,7 @@ function renderTimeline() {
   for (const s of list) {
     const st = stageOf(s.stage), i = cols.indexOf(st), on = favs.has(s.id), height = l.at(s.end) - l.at(s.start) - 3;
     const clash = on && clashing.has(s.id), w = `(100% - ${GUTTER + 6}px) / ${cols.length}`;
+    const fans = who.get(s.id) ?? [], others = fans.some(m => m.id !== group.id);
     kids.push(h('button', {
       class: `set${height < 50 ? ' short' : ''}`, 'data-id': s.id, 'aria-pressed': s.id ? String(on) : null, disabled: !s.id,
       'aria-label': `${s.title}, ${s.stage}, ${times(s)}${clash ? `, ${t.clashesWithFavorite}` : ''}`,
@@ -176,7 +180,11 @@ function renderTimeline() {
     h('span', { class: 't' }, `${st.emoji} ${clock(s.start)}–${clock(s.end)}`),
     h('span', { class: 'n' }, s.title),
     s.id && h('span', { class: 's', 'aria-hidden': 'true' }, on ? '★' : '☆'),
-    clash && h('span', { class: 'w' }, height < 50 ? '⚠' : `⚠ ${t.clash}`)));
+    clash && h('span', { class: 'w' }, height < 50 || others ? '⚠' : `⚠ ${t.clash}`)));
+    if (others) kids.push(h('button', {          // a sibling, because a button can't hold another button
+      class: `who${on ? ' on' : ''}`, 'aria-label': t.seeWho(fans.length, s.title), onclick: () => openSet(s),
+      style: { ...stageStyle(st), top: `${l.at(s.end) - 2 - (height < 50 ? height / 2 + 22 : 44)}px`, left: `calc(${GUTTER}px + ${w} * ${i + 1} - 5px - 30px)` },
+    }, h('span', {}, `👥 ${fans.length}`)));
   }
   const now = bahiaNow();
   if (now >= l.start && now <= l.end) kids.push(h('div', { class: 'now', style: { top: `${l.at(now)}px` } }, h('span', {}, t.now)));
@@ -190,6 +198,7 @@ function renderTimeline() {
 function render() {
   const focused = document.activeElement?.dataset?.id;
   const clashes = findClashes(favSets()), today = festivalDay(bahiaNow());
+  renderGroup();
   $('days').replaceChildren(...days.map(d => {
     const clash = clashes.some(c => c.a.day === d);
     return h('button', { 'aria-current': d === day && 'date', 'aria-label': `${longDay(d)}${d === today ? `, ${t.today}` : ''}${clash ? `, ${t.hasClashes}` : ''}`, onclick: () => { goTo(d); } },
@@ -306,12 +315,241 @@ function accept(list) {                       // only ever adds
 }
 
 function readHash() {
+  const code = parseGroup(location.hash);
+  if (code) { clearHash(); if (GROUP_API) openJoin(code); return; }
   if (!/picks=/i.test(location.hash)) return;
   const share = parseShare(location.hash);
   if (share) receive(share);
   else { clearHash(); toast(t.emptyLink); }
 }
 const clearHash = () => history.replaceState(null, '', location.pathname + location.search);
+
+/* ---------- Group picks ---------- */
+
+// Saved on this device: { code, id, name, base, members, updated }
+//   base     my picks as the server last confirmed them; the difference from my favorites is what's left to send
+//   members  the last answer, shown while offline
+let group = GROUP_API ? load('group', null) : null;
+let who = new Map();                          // set ID -> members who favorited it
+let joining = null;                           // { code, members, pick, name, error, failed }
+let groupTab = 'sets', sheetSet = null;
+let syncTimer, syncing = false, syncAgain = false, syncFailed = false;
+
+const setGroup = g => { group = g; save('group', g); };
+const pending = () => { const d = diffPicks(group.base, favs); return d.add.length + d.remove.length > 0; };
+const initials = name => Array.from(name)[0]?.toUpperCase() ?? '';
+
+async function callGroup(body) {
+  const r = await fetch(GROUP_API, {
+    method: 'POST', body: JSON.stringify(body), keepalive: document.hidden,
+    signal: AbortSignal.timeout?.(20000),     // festival signal: fail and retry later rather than hang
+  });
+  if (!r.ok) throw Object.assign(new Error('group ' + r.status), { status: r.status });
+  const { members } = await r.json();
+  if (!Array.isArray(members)) throw new Error('not the group server');   // a wifi login page
+  return members;
+}
+
+function queueSync() {
+  if (!group) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sync, 1200);         // wait for a burst of taps to finish
+}
+
+// Sends only what changed, then takes the server's answer. Returns an error, or null.
+async function sync() {
+  clearTimeout(syncTimer);
+  group = GROUP_API ? load('group', null) : null;    // another tab may have synced meanwhile
+  if (!group) return null;
+  if (syncing) { syncAgain = true; return null; }
+  syncing = true; syncAgain = false;
+  const { code, id, base } = group, sent = readFavs();
+  let error = null;
+  try {
+    const members = await callGroup({ code, id, ...diffPicks(base, sent) });
+    if (group?.id === id && group.code === code) applyGroup(members, sent);
+  } catch (e) { error = e; }
+  syncing = false; syncFailed = !!error;
+  renderGroup();
+  if (!error && group && (syncAgain || pending())) queueSync();
+  return error;
+}
+
+function applyGroup(members, sent) {
+  const me = members.find(m => m.id === group.id);
+  if (!me) {                                  // left from another phone, or removed
+    setGroup(null); $('groupDialog').close(); render(); toast(t.groupGone);
+    return;
+  }
+  const now = readFavs(), next = mergePicks(me.picks, sent, now);
+  const same = next.size === now.size && [...next].every(id => now.has(id));
+  favs = next;
+  if (!same) save('favorites', [...next]);
+  setGroup({ ...group, name: me.name, base: me.picks, members, updated: Date.now() });
+  render();
+}
+
+/* Joining */
+
+async function openJoin(code) {
+  if (group?.code === code) { openGroup(); return; }
+  joining = { code, members: null, pick: null, name: group?.name || load('name', '') };
+  renderJoin();
+  if (!$('joinDialog').open) $('joinDialog').showModal();
+  const mine = joining;
+  try {
+    const members = await callGroup({ code });
+    if (joining !== mine) return;
+    if (group && members.some(m => m.id === group.id)) {     // same group, new link
+      setGroup({ ...group, code });
+      $('joinDialog').close(); sync(); openGroup();
+      return;
+    }
+    mine.members = members;
+  } catch (e) { if (joining !== mine) return; mine.failed = true; mine.error = joinError(e); }
+  renderJoin();
+}
+const joinError = e => (e.status === 403 ? t.groupBadCode : t.groupOffline);
+
+function renderJoin() {
+  if (!joining) return;
+  const j = joining, picked = j.members?.find(m => m.id === j.pick);
+  const error = h('p', { class: 'error', role: 'alert', id: 'joinError' }, j.error || '');
+  $('joinBtn').disabled = !j.members && !j.failed;
+  $('joinBtn').textContent = j.failed ? t.tryAgain : picked ? t.joinAs(picked.name) : t.join;
+  if (!j.members) { $('joinBody').replaceChildren(j.failed ? error : h('p', {}, t.joinLoading)); return; }
+  $('joinBody').replaceChildren(
+    h('label', {}, h('span', {}, t.joinName), h('input', {
+      id: 'joinName', maxlength: 40, autocomplete: 'nickname', enterkeyhint: 'go', value: j.name,
+      oninput: e => { j.name = e.target.value; $('joinError').textContent = j.error = ''; if (j.pick) { j.pick = null; renderJoin(); const i = $('joinName'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } },
+    })),
+    error,
+    h('p', { class: 'hint' }, picked ? t.joinAsHint(picked.name) : t.joinPrivacy),
+    ...(j.members.length ? [h('p', {}, t.joinWho), h('div', { class: 'names' }, j.members.map(m =>
+      h('button', { type: 'button', 'aria-pressed': String(m.id === j.pick), onclick: () => { j.pick = j.pick === m.id ? null : m.id; j.error = ''; renderJoin(); } }, m.name)))] : []));
+}
+
+async function submitJoin() {
+  const j = joining;
+  if (!j) return;
+  if (j.failed) { openJoin(j.code); return; }
+  if (!j.members || j.busy) return;
+  const fail = text => { j.error = text; renderJoin(); };
+  let id = j.pick, name = j.members.find(m => m.id === id)?.name;
+  if (!id) {
+    name = cleanName(j.name);
+    if (!name) { fail(t.joinNameMissing); $('joinName').focus(); return; }
+    const twin = j.members.find(m => m.name.localeCompare(name, 'pt', { sensitivity: 'base' }) === 0);
+    if (twin) { fail(t.joinNameTaken(twin.name)); return; }
+    id = j.newId ??= crypto.randomUUID();     // kept for retries, so a lost answer can't add me twice
+  }
+  j.busy = true; $('joinBtn').disabled = true;
+  const sent = readFavs();
+  try {
+    const members = await callGroup({ code: j.code, id, ...(j.pick ? {} : { name, join: true }), add: [...sent] });
+    if (!members.some(m => m.id === id)) { j.members = members; j.pick = null; fail(members.length >= 100 ? t.groupFull : t.groupOffline); return; }
+    setGroup({ code: j.code, id, name, base: [], members, updated: 0 });
+    if (!load('name', '')) save('name', name);
+    if (!save('favorites', [...readFavs()])) toast(t.storageBlocked);
+    navigator.storage?.persist?.().catch(() => {});
+    applyGroup(members, sent);
+    $('joinDialog').close();
+    toast(t.joined);
+    if (pending()) queueSync();
+  } catch (e) { fail(joinError(e)); } finally { j.busy = false; if (joining === j) $('joinBtn').disabled = false; }
+}
+
+/* Looking at the group */
+
+function ago(ms) {
+  const f = new Intl.RelativeTimeFormat(t.dates, { numeric: 'auto' }), min = Math.round((ms - Date.now()) / 60000);
+  return min > -1 ? f.format(0, 'second') : min > -60 ? f.format(min, 'minute') : min > -1440 ? f.format(Math.round(min / 60), 'hour') : f.format(Math.round(min / 1440), 'day');
+}
+const byCount = (a, b) => who.get(b.id).length - who.get(a.id).length || a.start - b.start;
+const memberNames = list => [...list].sort((a, b) => (b.id === group.id) - (a.id === group.id)).map(m =>
+  h('li', {}, h('button', { type: 'button', class: 'person', onclick: () => openPerson(m) },
+    h('i', { 'aria-hidden': 'true' }, initials(m.name)), h('b', {}, m.id === group.id ? t.you(m.name) : m.name),
+    h('small', {}, t.pickCount(picksOf(m).filter(id => byId.has(id)).length)))));
+const picksOf = m => (m.id === group.id ? [...favs] : m.picks);
+
+function openPerson(m) {
+  if (m.id === group.id) { $('setDialog').close(); $('groupDialog').close(); setOnlyFavs(true); return; }
+  if (!m.picks.length) return;
+  receive({ name: m.name, ids: m.picks });
+}
+
+function openGroup() {
+  if (!group) return;
+  const options = (select, all, list) => { const v = select.value; select.replaceChildren(h('option', { value: '' }, all), ...list.map(([value, text]) => h('option', { value }, text))); select.value = v; if (select.selectedIndex < 0) select.value = ''; };
+  options($('groupDay'), t.allDays, days.map(d => [d, longDay(d)]));
+  options($('groupStage'), t.allStages, stages.map(s => [s.name, `${s.emoji} ${s.name}`]));
+  $('leaveBtn').dataset.sure = '';
+  renderGroup();
+  if (!$('groupDialog').open) $('groupDialog').showModal();
+  $('groupBody').scrollTop = 0;
+  sync().then(e => { if (e?.status === 403) $('groupStatus').textContent = t.groupBadCode; });
+}
+
+function renderGroup() {
+  who = group ? tally(group.members, group.id, favs) : new Map();
+  $('groupBtn').hidden = !group;
+  if (!group) return;
+  $('groupBtn').textContent = `👥 ${group.members.length}`;
+  $('groupBtn').setAttribute('aria-label', t.groupButton(group.members.length));
+  $('tabSets').setAttribute('aria-pressed', String(groupTab === 'sets'));
+  $('tabPeople').setAttribute('aria-pressed', String(groupTab === 'people'));
+  $('groupFilters').hidden = groupTab !== 'sets';
+  $('leaveBtn').textContent = $('leaveBtn').dataset.sure ? t.leaveSure : t.leave;
+  $('groupStatus').textContent = (group.updated ? t.groupUpdated(ago(group.updated)) : '') + (pending() && syncFailed ? `. ${t.groupPending}` : '');
+
+  if (groupTab === 'people') $('groupBody').replaceChildren(h('ul', { class: 'people' }, memberNames(group.members)));
+  else {
+    const d = $('groupDay').value, st = $('groupStage').value;
+    const list = sets.filter(s => who.has(s.id) && (!d || s.day === d) && (!st || s.stage === st)).sort(byCount);
+    $('groupBody').replaceChildren(list.length ? h('ol', { class: 'top' }, list.map(s => h('li', {}, h('button', { type: 'button', class: 'pick', style: stageStyle(stageOf(s.stage)), onclick: () => openSet(s) },
+      h('span', { class: 'count' }, String(who.get(s.id).length)),
+      h('span', {}, h('b', {}, s.title), h('small', {}, `${stageOf(s.stage).emoji} ${d ? '' : `${weekday(s.day)} ${+s.day.slice(8)}, `}${times(s)}`)),
+      h('span', { class: 'star', 'aria-hidden': 'true' }, favs.has(s.id) ? '★' : ''))))) : h('p', { class: 'empty' }, t.groupEmpty));
+  }
+  renderSheet();
+}
+
+function openSet(s) {
+  sheetSet = s.id;
+  renderSheet();
+  if (!$('setDialog').open) $('setDialog').showModal();
+}
+function renderSheet() {
+  const s = byId.get(sheetSet);
+  if (!s || !group) return;
+  const list = who.get(s.id) ?? [], on = favs.has(s.id), st = stageOf(s.stage);
+  $('setTitle').textContent = s.title;
+  $('setBody').replaceChildren(h('p', {}, `${st.emoji} ${s.stage}, ${longDay(s.day)}, ${times(s)}`),
+    h('p', { class: 'hint' }, list.length ? t.ofGroup(list.length, group.members.length) : t.nobody),
+    h('ul', { class: 'people' }, memberNames(list)));
+  $('setFav').textContent = on ? t.removeFav : t.addFav;
+  $('setFav').className = on ? 'quiet' : 'solid';
+  $('setFav').onclick = () => toggleFav(s);
+}
+
+async function invite() {
+  const url = baseUrl() + buildGroupHash(group.code);
+  if (navigator.share) { navigator.share({ title: t.inviteMessage, text: t.inviteMessage, url }).catch(() => {}); return; }
+  $('groupStatus').textContent = await copy(url) ? t.inviteCopied : url;
+}
+
+async function leaveGroup() {
+  const b = $('leaveBtn');
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = t.leaveSure; return; }
+  b.disabled = true;
+  try {
+    await callGroup({ code: group.code, id: group.id, leave: true });
+    setGroup(null); $('groupDialog').close(); render(); toast(t.left);
+  } catch (e) {
+    if (e.status === 403) { setGroup(null); $('groupDialog').close(); render(); toast(t.left); } else $('groupStatus').textContent = t.groupOffline;
+  }
+  b.disabled = false; b.dataset.sure = ''; b.textContent = t.leave;
+}
 
 /* ---------- Language ---------- */
 
@@ -387,6 +625,7 @@ async function start() {
   goTo(days.includes(today) ? today : days.find(d => d > today) ?? days[0], true);
   readHash();
   refresh();
+  sync();
   if ('serviceWorker' in navigator) {
     try {
       await navigator.serviceWorker.register('sw.js');
@@ -427,11 +666,21 @@ $('pasteBtn').onclick = async () => {
 };
 $('importForm').onsubmit = e => {
   e.preventDefault();
+  const code = GROUP_API && parseGroup($('importText').value.trim());
+  if (code) { $('importDialog').close(); openJoin(code); return; }
   const share = parseShare($('importText').value.trim());
   if (!share) { $('importError').textContent = t.importError; return; }
   $('importDialog').close();
   receive(share);
 };
+$('groupBtn').onclick = openGroup;
+$('tabSets').onclick = () => { groupTab = 'sets'; renderGroup(); $('groupBody').scrollTop = 0; };
+$('tabPeople').onclick = () => { groupTab = 'people'; renderGroup(); $('groupBody').scrollTop = 0; };
+$('groupDay').onchange = $('groupStage').onchange = () => { renderGroup(); $('groupBody').scrollTop = 0; };
+$('inviteBtn').onclick = invite;
+$('leaveBtn').onclick = leaveGroup;
+$('joinForm').onsubmit = e => { e.preventDefault(); submitJoin(); };
+$('joinDialog').addEventListener('close', () => { joining = null; });
 for (const d of document.querySelectorAll('dialog')) {
   d.querySelector('.x').addEventListener('click', e => { e.preventDefault(); d.close(); });
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
@@ -444,9 +693,11 @@ $('incoming').addEventListener('close', () => {
 });
 addEventListener('hashchange', readHash);
 addEventListener('storage', e => { if (e.key === 'up19.favorites' || e.key === null) { favs = readFavs(); render(); renderIncoming(); } });
-addEventListener('online', refresh);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); } });
+addEventListener('storage', e => { if (GROUP_API && (e.key === 'up19.group' || e.key === null)) { group = load('group', null); render(); } });
+addEventListener('online', () => { refresh(); sync(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); refresh(); sync(); } else if (group && pending()) sync(); });
 setInterval(() => { if (!document.hidden && sets.length) renderNow(); }, 60000);
+setInterval(() => { if (!document.hidden) sync(); }, 5 * 60000);
 function renderNow() { if (!document.activeElement?.matches?.('.set')) renderTimeline(); }
 
 start();

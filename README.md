@@ -2,7 +2,7 @@
 
 **https://calko-dev.github.io/up19/**
 
-Unofficial, offline-first set times for Universo Paralello 19. Plain HTML, CSS and JS: no build step, no backend, no trackers.
+Unofficial, offline-first set times for Universo Paralello 19. Plain HTML, CSS and JS: no build step, no trackers. The optional group feature uses one small Cloudflare Worker; everything else needs no backend.
 
 ## Put it on GitHub Pages
 
@@ -27,6 +27,27 @@ Commit `data/` and push. Phones pick it up the next time they open the app onlin
 - **IDs stay put** when a set moves, changes stage, gets a small spelling fix, or a TBA slot gets a name. Check the `Added` / `Removed` lines in the preview. If one artist shows up in both (a big rename, say), edit that title in `data/sets.csv` by hand instead, leaving its ID alone.
 
 You can also edit `data/sets.csv` directly. Never change or reuse an ID. For a new row leave the ID blank, then run `node tools/import-csv.js` to fill it in. Removed sets are kept in `data/retired.csv` so their IDs are never reused.
+
+## Group picks
+
+People who open the group link and join can see how many of the group favorited each set, and who. Their favorites then sync on their own. Anyone who hasn't joined sends nothing to the server.
+
+Set it up once, with a free Cloudflare account:
+
+    cd worker
+    npx wrangler@latest login
+    npx wrangler@latest deploy        # also creates the database; prints the Worker's address
+    CODE=$(openssl rand -hex 8)
+    echo "$CODE" | npx wrangler@latest secret put GROUP_CODE
+    echo "https://calko-dev.github.io/up19/#group=$CODE"
+
+Put the Worker's address in `config.js`, change `VERSION` in `sw.js`, and push. The last line above printed the invite link. Don't commit the code: this repo is public.
+
+- **The link is the key.** Anyone who has it can see names and favorites, and could change them. If it leaks, set a new `GROUP_CODE` and send the new link. Members and picks are kept.
+- **Remove someone:** `npx wrangler@latest d1 execute DB --remote --command "DELETE FROM members WHERE name = 'Ana'"`
+- **Delete everything after the festival:** `npx wrangler@latest delete`, then delete the database in the Cloudflare dashboard.
+- **No signal:** phones show the last counts they got and send changes later. Two phones of the same person merge.
+- The group holds up to 100 people (`MAX_MEMBERS` in `worker/index.js`).
 
 ## Languages
 

@@ -115,3 +115,39 @@ export function parseShare(text) {
 export function splitKnown(ids, byId) {
   return { known: ids.filter(id => byId.has(id)), unknown: ids.filter(id => !byId.has(id)) };
 }
+
+/* ---------- Group picks ---------- */
+
+export const buildGroupHash = code => `#group=${code}`;
+
+// Like parseShare: accepts a hash, a full link, or a whole chat message.
+export function parseGroup(text) {
+  const m = /(?:^|\s|#|%23)group(?:=|%3D)([a-z0-9]{8,64})(?![a-z0-9])/i.exec(text || '');
+  return m ? m[1] : null;
+}
+
+// What changed on this phone since the server last confirmed `base`.
+export const diffPicks = (base, mine) => ({
+  add: [...mine].filter(id => !base.includes(id)),
+  remove: base.filter(id => !mine.has(id)),
+});
+
+// The server's answer, plus anything tapped here while the request was on its way.
+export function mergePicks(server, sent, current) {
+  const out = new Set(server);
+  for (const id of current) if (!sent.has(id)) out.add(id);
+  for (const id of sent) if (!current.has(id)) out.delete(id);
+  return out;
+}
+
+// set ID -> members who favorited it. My own picks come from this phone, so counts react at once.
+export function tally(members, myId, mine) {
+  const out = new Map();
+  for (const m of members) {
+    for (const id of m.id === myId ? mine : m.picks) {
+      if (!out.has(id)) out.set(id, []);
+      out.get(id).push(m);
+    }
+  }
+  return out;
+}

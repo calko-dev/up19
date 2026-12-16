@@ -17,6 +17,7 @@
 <header id="top">
   <div class="inner">
     <div class="brand"><h1>UP19</h1><p id="status">Horário da Bahia</p>
+      <button id="groupBtn" hidden></button>
       <div id="lang">
         <button id="langBtn" aria-expanded="false" aria-controls="langMenu"><img src="icons/flag-pt-BR.svg" alt="" width="28" height="20"></button>
         <div id="langMenu" hidden></div>
@@ -77,6 +78,38 @@
   <div class="head"><h2 id="incomingTitle"></h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
   <div class="body" id="incomingBody"></div>
   <div class="actions" id="incomingActions"></div>
+</dialog>
+
+<dialog id="joinDialog" aria-labelledby="joinTitle">
+  <form id="joinForm">
+    <div class="head"><h2 id="joinTitle" data-i18n="joinTitle">Entrar no grupo</h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+    <div class="body" id="joinBody"></div>
+    <div class="actions"><button id="joinBtn" class="solid"></button></div>
+  </form>
+</dialog>
+
+<dialog id="groupDialog" aria-labelledby="groupTitle">
+  <div class="head"><h2 id="groupTitle" data-i18n="groupTitle">Favoritos do grupo</h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+  <div class="tabs" role="group">
+    <button type="button" id="tabSets" data-i18n="tabSets">Sets</button>
+    <button type="button" id="tabPeople" data-i18n="tabPeople">Pessoas</button>
+  </div>
+  <div class="filters" id="groupFilters">
+    <label><span data-i18n="day">Dia</span><select id="groupDay"></select></label>
+    <label><span data-i18n="stage">Palco</span><select id="groupStage"></select></label>
+  </div>
+  <div class="body" id="groupBody"></div>
+  <p class="hint" id="groupStatus" role="status"></p>
+  <div class="actions">
+    <button type="button" id="leaveBtn" class="quiet"></button>
+    <button type="button" id="inviteBtn" class="solid" data-i18n="invite">Convidar</button>
+  </div>
+</dialog>
+
+<dialog id="setDialog" aria-labelledby="setTitle">
+  <div class="head"><h2 id="setTitle"></h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+  <div class="body" id="setBody"></div>
+  <div class="actions"><button type="button" id="setFav" class="solid"></button></div>
 </dialog>
 
 <noscript><p class="empty">Esta página precisa de JavaScript para mostrar os horários.</p></noscript>
