@@ -28,12 +28,10 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 
 /* Header */
 #top { position: sticky; top: 0; z-index: 5; background: var(--sea); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-/* Equal sides keep the search button in the middle, with or without the group button. */
-.brand { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; min-height: 60px; padding: 6px 12px 10px 14px; }
-#groupBtn { justify-self: end; }
+.brand { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 6px 12px 10px 14px; }
 h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
 .drop { position: relative; }
-#searchBtn { height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 15px 0 12px; border-radius: 20px; border: 2px solid var(--sea-line); background: var(--sea-deep); color: var(--mist); font-size: 16px; }
+#searchBtn { flex: none; margin-left: auto; height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 15px 0 12px; border-radius: 20px; border: 2px solid var(--sea-line); background: var(--sea-deep); color: var(--mist); font-size: 16px; }
 #searchBtn svg, #search svg { flex: none; }
 #settingsBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
 #settingsBtn[aria-expanded=true] { background: var(--sea-line); }
