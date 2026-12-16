@@ -11,6 +11,8 @@ const DATA = ['data/sets.csv', 'data/stages.json'];
 const PX = 1.15;                              // timeline pixels per minute
 const GAP_MIN = 90, GAP_PX = 46;              // longer empty stretches are folded up
 const GUTTER = 50, COL_MIN = 132;
+const IPHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const $ = id => document.getElementById(id);
 
 /* ---------- Saved on this device ---------- */
@@ -302,11 +304,10 @@ function renderIncoming() {
   const summary = !list.length ? t.noneKnown
     : !fresh.length ? t.allOwned(list.length)
       : t.summary(list.length, mine);
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   $('incomingBody').replaceChildren(h('p', {}, summary),
     ...(unknown.length && list.length ? [h('p', { class: 'hint' }, t.skipped(unknown.length))] : []),
     ...days.filter(d => list.some(s => s.day === d)).flatMap(d => [h('h3', { 'data-day': d }, longDay(d)), h('ul', {}, list.filter(s => s.day === d).map(row))]),
-    ...(!standalone && fresh.length ? [h('p', { class: 'hint' }, t.homeScreen,
+    ...(!STANDALONE && !group && fresh.length ? [h('p', { class: 'hint' }, t.homeScreen,
       h('button', { type: 'button', style: { 'text-decoration': 'underline', 'min-height': '32px' }, onclick: async e => {
         const b = e.currentTarget;
         b.textContent = await copy(baseUrl() + buildShareHash(incoming.ids, incoming.name)) ? t.copied : t.copyFromBar;
@@ -331,15 +332,56 @@ function accept(list) {                       // only ever adds
   toast(t.added(added.length, n), t.undo, () => { changeFavs(f => added.forEach(s => f.delete(s.id))); render(); });
 }
 
-function readHash() {
+function readHash(atStart = false) {
   const code = parseGroup(location.hash);
-  if (code) { clearHash(); if (GROUP_API) openJoin(code); return; }
+  if (code) {
+    const known = group?.code === code, no = STANDALONE && load('declined', null) === code;
+    if (!GROUP_API || (atStart && (known || no))) clearHash();   // the iPhone shortcut opens with the invite every time
+    else openJoin(code);
+    return;
+  }
   if (!/picks=/i.test(location.hash)) return;
   const share = parseShare(location.hash);
   if (share) receive(share);
   else { clearHash(); toast(t.emptyLink); }
 }
-const clearHash = () => history.replaceState(null, '', location.pathname + location.search);
+const clearHash = () => history.replaceState(null, '', location.pathname + location.search + homeHash());
+
+/* ---------- Home screen ---------- */
+
+// An iPhone shortcut gets its own empty storage, and without a manifest it opens the address the page had when it was added.
+// So in Safari the invite stays in the address, and the shortcut can show the list of names right away.
+// Everywhere else the manifest is used as usual, and the installed app shares the browser's storage.
+if (!IPHONE) document.head.append(h('link', { rel: 'manifest', href: 'manifest.webmanifest' }));
+const inviteCode = () => group?.code || load('invite', null);
+function homeHash() {
+  const code = GROUP_API && IPHONE && !STANDALONE && inviteCode();
+  return code && (group || load('declined', null) !== code) ? `#group=${code}` : '';
+}
+
+const SHARE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 6.500 12 2.500l4 4M8 10H5v11h14V10h-3"/></svg>';
+function openInstall() {
+  toggleMenu('settings', false);
+  clearHash();                                // puts the invite back in the address, ready to be saved
+  const step = (text, hint, icon) => {
+    const li = h('li', {}, h('div', {}, h('span', {}, text), hint && h('small', {}, hint)));
+    if (icon) li.querySelector('span').insertAdjacentHTML('beforeend', icon);
+    return li;
+  };
+  const otherBrowser = /CriOS|FxiOS|EdgiOS|GSA|Instagram|FBAN|FBAV/.test(navigator.userAgent), code = GROUP_API && inviteCode();
+  $('installBody').replaceChildren(h('p', {}, t.installWhy), h('ol', { class: 'steps' },
+    otherBrowser && step(t.installSafari),
+    step(t.installShare, t.installShareHint, SHARE_ICON),
+    step(t.installAdd, t.installAddHint),
+    step(t.installOpen),
+    code && step(t.installName(group?.name), t.installNameHint)),
+  ...(code ? [h('p', { class: 'hint' }, t.installLink), h('button', { type: 'button', class: 'quiet', onclick: async e => {
+    const b = e.currentTarget, url = `${baseUrl()}#group=${code}`;
+    b.textContent = await copy(url) ? t.copied : url;
+  } }, t.copyInvite)] : []));
+  if (!$('installDialog').open) $('installDialog').showModal();
+  $('installBody').scrollTop = 0;
+}
 
 /* ---------- Group picks ---------- */
 
@@ -407,58 +449,104 @@ function applyGroup(members, sent) {
   render();
 }
 
-/* Joining */
+/* Joining: ask if they've been here before, then a list of names or a new one */
 
+// step: link (no invite known yet), ask, names, new
 async function openJoin(code) {
-  if (group?.code === code) { openGroup(); return; }
-  joining = { code, members: null, pick: null, name: group?.name || load('name', '') };
+  if (group && group.code === code) { openGroup(); return; }
+  const j = joining = { code, step: code ? 'ask' : 'link', members: null, pick: null, name: group?.name || load('name', '') };
   renderJoin();
   if (!$('joinDialog').open) $('joinDialog').showModal();
-  const mine = joining;
+  if (!code) return;
+  save('invite', code);
+  clearHash();
   try {
     const members = await callGroup({ code });
-    if (joining !== mine) return;
+    if (joining !== j) return;
     if (group && members.some(m => m.id === group.id)) {     // same group, new link
       setGroup({ ...group, code });
       $('joinDialog').close(); sync(); openGroup();
       return;
     }
-    mine.members = members;
-  } catch (e) { if (joining !== mine) return; mine.failed = true; mine.error = joinError(e); }
+    j.members = members;
+    if (!members.length) j.step = 'new';      // nobody to find yet
+  } catch (e) {
+    if (e.status === 403 && load('invite', null) === code) { save('invite', null); clearHash(); }
+    if (joining !== j) return;
+    j.failed = true; j.error = joinError(e);
+  }
   renderJoin();
 }
 const joinError = e => (e.status === 403 ? t.groupBadCode : t.groupOffline);
+function joinStep(step, more = {}) {
+  Object.assign(joining, { step, error: '', twin: null, pick: null }, more);
+  renderJoin();
+  $('joinBody').scrollTop = 0;
+}
 
 function renderJoin() {
   if (!joining) return;
-  const j = joining, picked = j.members?.find(m => m.id === j.pick);
+  const j = joining, picked = j.members?.find(m => m.id === j.pick), waiting = j.step !== 'link' && !j.members;
   const error = h('p', { class: 'error', role: 'alert', id: 'joinError' }, j.error || '');
-  $('joinBtn').disabled = !j.members && !j.failed;
-  $('joinBtn').textContent = j.failed ? t.tryAgain : picked ? t.joinAs(picked.name) : t.join;
-  if (!j.members) { $('joinBody').replaceChildren(j.failed ? error : h('p', {}, t.joinLoading)); return; }
-  $('joinBody').replaceChildren(
-    h('label', {}, h('span', {}, t.joinName), h('input', {
-      id: 'joinName', maxlength: 40, autocomplete: 'nickname', enterkeyhint: 'go', value: j.name,
-      oninput: e => { j.name = e.target.value; $('joinError').textContent = j.error = ''; if (j.pick) { j.pick = null; renderJoin(); const i = $('joinName'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } },
-    })),
-    error,
-    h('p', { class: 'hint' }, picked ? t.joinAsHint(picked.name) : t.joinPrivacy),
-    ...(j.members.length ? [h('p', {}, t.joinWho), h('div', { class: 'names' }, j.members.map(m =>
-      h('button', { type: 'button', 'aria-pressed': String(m.id === j.pick), onclick: () => { j.pick = j.pick === m.id ? null : m.id; j.error = ''; renderJoin(); } }, m.name)))] : []));
+  const canGoBack = !waiting && (j.step === 'names' || j.step === 'new') && j.members.length > 0;
+  $('joinNo').textContent = canGoBack ? t.back : t.joinNo;
+  $('joinNo').onclick = canGoBack ? () => joinStep('ask') : declineJoin;
+  $('joinBtn').hidden = waiting ? !j.failed : j.step === 'ask';
+  $('joinBtn').disabled = !waiting && j.step === 'names' && !picked;
+  $('joinBtn').textContent = waiting ? t.tryAgain : j.step === 'link' ? t.next : j.step === 'names' ? (picked ? t.joinAs(picked.name) : t.joinPickBtn) : t.join;
+
+  const body = (...kids) => $('joinBody').replaceChildren(...kids.filter(Boolean));
+  if (waiting) return body(j.failed ? error : h('p', {}, t.joinLoading));
+  if (j.step === 'link') {
+    return body(h('label', {}, h('span', {}, t.joinPaste), h('textarea', { id: 'joinLink', rows: 3, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => { $('joinError').textContent = j.error = ''; } })), error,
+      navigator.clipboard?.readText && h('button', { type: 'button', class: 'quiet', onclick: async () => {
+        try { $('joinLink').value = await navigator.clipboard.readText(); submitJoin(); } catch { $('joinLink').focus(); }
+      } }, t.paste));
+  }
+  if (j.step === 'ask') {
+    return body(h('p', { class: 'ask' }, t.joinAsk), h('p', { class: 'hint' }, t.joinAskHint),
+      h('div', { class: 'choices' },
+        h('button', { type: 'button', id: 'joinYes', class: 'solid', onclick: () => joinStep('names') }, t.joinYes),
+        h('button', { type: 'button', id: 'joinNew', class: 'solid', onclick: () => joinStep('new') }, t.joinNew)));
+  }
+  if (j.step === 'names') {
+    return body(h('p', { class: 'ask' }, t.joinPick), error,
+      h('div', { class: 'names' }, j.members.map(m => h('button', { type: 'button', 'aria-pressed': String(m.id === j.pick), onclick: () => { j.pick = j.pick === m.id ? null : m.id; j.error = ''; renderJoin(); } }, m.name))),
+      picked && h('p', { class: 'hint' }, t.joinAsHint(picked.name)),
+      h('button', { type: 'button', id: 'joinNotListed', class: 'textlink', onclick: () => joinStep('new') }, t.joinNotListed));
+  }
+  return body(h('label', {}, h('span', {}, t.joinName), h('input', {
+    id: 'joinName', maxlength: 40, autocomplete: 'nickname', enterkeyhint: 'go', value: j.name,
+    oninput: e => { j.name = e.target.value; $('joinError').textContent = j.error = ''; $('joinTwin')?.remove(); j.twin = null; },
+  })), error,
+  j.twin && h('button', { type: 'button', id: 'joinTwin', class: 'quiet', onclick: () => joinStep('names', { pick: j.twin }) }, t.joinThatsMe),
+  h('p', {}, t.joinRemember), h('p', { class: 'hint' }, t.joinPrivacy));
+}
+
+function declineJoin() {
+  save('declined', joining?.code || 'no link');
+  $('joinDialog').close();
+  clearHash();
+  toast(t.joinLater);
 }
 
 async function submitJoin() {
   const j = joining;
-  if (!j) return;
-  if (j.failed) { openJoin(j.code); return; }
-  if (!j.members || j.busy) return;
+  if (!j || j.busy) return;
   const fail = text => { j.error = text; renderJoin(); };
+  if (j.step === 'link') {
+    const code = parseGroup($('joinLink').value.trim());
+    if (code) openJoin(code); else $('joinError').textContent = j.error = t.joinPasteError;   // keep what was pasted
+    return;
+  }
+  if (j.failed) { openJoin(j.code); return; }
+  if (!j.members || j.step === 'ask' || (j.step === 'names' && !j.pick)) return;
   let id = j.pick, name = j.members.find(m => m.id === id)?.name;
   if (!id) {
     name = cleanName(j.name);
     if (!name) { fail(t.joinNameMissing); $('joinName').focus(); return; }
     const twin = j.members.find(m => m.name.localeCompare(name, 'pt', { sensitivity: 'base' }) === 0);
-    if (twin) { fail(t.joinNameTaken(twin.name)); return; }
+    if (twin) { j.twin = twin.id; fail(t.joinNameTaken(twin.name)); return; }
     id = j.newId ??= crypto.randomUUID();     // kept for retries, so a lost answer can't add me twice
   }
   j.busy = true; $('joinBtn').disabled = true;
@@ -468,10 +556,12 @@ async function submitJoin() {
     if (!members.some(m => m.id === id)) { j.members = members; j.pick = null; fail(members.length >= 100 ? t.groupFull : t.groupOffline); return; }
     setGroup({ code: j.code, id, name, base: [], members, updated: 0 });
     if (!load('name', '')) save('name', name);
+    save('invite', j.code); save('declined', null);
     if (!save('favorites', [...readFavs()])) toast(t.storageBlocked);
     navigator.storage?.persist?.().catch(() => {});
     applyGroup(members, sent);
     $('joinDialog').close();
+    clearHash();
     showMyPicks();
     toast(t.joined);
     if (pending()) queueSync();
@@ -513,8 +603,9 @@ function openGroup() {
 
 function renderGroup() {
   who = group ? tally(group.members, group.id, favs) : new Map();
-  $('groupBtn').hidden = $('settings').hidden = !group;
-  showStatus();
+  $('groupBtn').hidden = $('groupMe').hidden = $('leaveBtn').hidden = !group;
+  $('joinOpt').hidden = !GROUP_API || !!group;
+  $('openImport').hidden = $('openShare').hidden = !!group;      // in a group, picks are shared on their own
   if (!group) return;
   $('groupBtn').textContent = `👥 ${group.members.length}`;
   $('groupBtn').setAttribute('aria-label', t.groupButton(group.members.length));
@@ -590,9 +681,7 @@ async function leaveGroup() {
 
 const flag = code => `icons/flag-${code}.svg`;
 
-// In a group the header has less room, so the offline note moves to the settings menu.
 function showStatus() {
-  $('status').textContent = offlineReady && !group ? t.statusOffline : t.status;
   $('offlineNote').textContent = offlineReady ? t.statusOffline : t.status;
 }
 function applyLanguage() {
@@ -605,6 +694,7 @@ function applyLanguage() {
   showStatus();
   $('langBtn').setAttribute('aria-label', `${t.language}: ${t.label}`);
   $('settingsBtn').setAttribute('aria-label', t.settings);
+  $('installBtn').setAttribute('aria-label', t.installTitle);
   $('langBtn').firstElementChild.src = flag(lang);
   $('langMenu').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
     h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
@@ -622,7 +712,7 @@ function toggleMenu(name, open) {               // 'lang' or 'settings'
   $(name + 'Menu').hidden = !open;
   $(name + 'Btn').setAttribute('aria-expanded', String(open));
   if (name === 'settings') { $('leaveBtn').dataset.sure = ''; $('leaveBtn').textContent = t.leave; }
-  if (open) ($(name + 'Menu').querySelector('[aria-current]') ?? $(name + 'Menu').querySelector('button')).focus();
+  if (open) ($(name + 'Menu').querySelector('[aria-current]') ?? $(name + 'Menu').querySelector('button:not([hidden])'))?.focus();
 }
 
 /* ---------- Data ---------- */
@@ -665,7 +755,9 @@ async function start() {
   try { useData(await getAll()); } catch { /* refresh() below tries again */ }
   try { history.scrollRestoration = 'manual'; } catch { /* not important */ }
   goToNow();
-  readHash();
+  readHash(true);
+  // A shortcut that lost the invite on the way: ask for it, once.
+  if (IPHONE && STANDALONE && GROUP_API && !group && !joining && !load('declined', null) && !location.hash) openJoin(load('invite', null));
   refresh();
   sync();
   if ('serviceWorker' in navigator) {
@@ -723,7 +815,14 @@ $('tabPeople').onclick = () => { groupTab = 'people'; renderGroup(); $('groupBod
 $('groupDay').onchange = $('groupStage').onchange = () => { renderGroup(); $('groupBody').scrollTop = 0; };
 $('leaveBtn').onclick = leaveGroup;
 $('joinForm').onsubmit = e => { e.preventDefault(); submitJoin(); };
-$('joinDialog').addEventListener('close', () => { joining = null; });
+$('joinDialog').addEventListener('close', () => {
+  if ($('joinDialog').open) return;
+  if (STANDALONE && joining && !group) save('declined', joining.code || 'no link');   // don't ask at every launch
+  joining = null;
+});
+$('joinOpt').onclick = () => { toggleMenu('settings', false); openJoin(load('invite', null)); };
+$('installBtn').hidden = $('installOpt').hidden = !IPHONE || STANDALONE;
+$('installBtn').onclick = $('installOpt').onclick = openInstall;
 for (const d of document.querySelectorAll('dialog')) {
   d.querySelector('.x').addEventListener('click', e => { e.preventDefault(); d.close(); });
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
@@ -734,7 +833,7 @@ $('incoming').addEventListener('close', () => {
   incoming = null;
   if (hash && location.hash === hash) clearHash();   // leave a newer link alone
 });
-addEventListener('hashchange', readHash);
+addEventListener('hashchange', () => readHash());
 addEventListener('storage', e => { if (e.key === 'up19.favorites' || e.key === null) { favs = readFavs(); render(); renderIncoming(); } });
 addEventListener('storage', e => { if (GROUP_API && (e.key === 'up19.group' || e.key === null)) { group = load('group', null); render(); } });
 addEventListener('online', () => { refresh(); sync(); });

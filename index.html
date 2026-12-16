@@ -6,9 +6,10 @@
 <title>Horários do UP19</title>
 <meta name="description" content="Planeje seu Universo Paralello 19: horários por dia, favoritos e conflitos. Funciona offline.">
 <meta name="theme-color" content="#0d3b4f">
-<link rel="manifest" href="manifest.webmanifest">
+<!-- app.js adds the manifest, except on iPhone: see "Home screen" there. -->
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="UP19">
 <link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -17,11 +18,17 @@
 <header id="top">
   <div class="inner">
     <div class="brand"><h1>UP19</h1>
-      <div id="settings" class="drop" hidden>
+      <div id="settings" class="drop">
         <button id="settingsBtn" aria-expanded="false" aria-controls="settingsMenu"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7"/><path stroke-width="3.4" d="M12 1.8v3.4M12 18.8v3.4M1.8 12h3.4M18.8 12h3.4M4.8 4.8l2.4 2.4M16.8 16.8l2.4 2.4M4.8 19.2l2.4-2.4M16.8 7.2l2.4-2.4"/></svg></button>
-        <div id="settingsMenu" class="menu" hidden><p id="groupMe"></p><p id="offlineNote"></p><button id="leaveBtn"></button></div>
+        <div id="settingsMenu" class="menu" hidden>
+          <p id="groupMe"></p>
+          <button id="joinOpt" data-i18n="joinTitle">Entrar no grupo</button>
+          <button id="leaveBtn"></button>
+          <button id="installOpt" data-i18n="installTitle" hidden>Colocar na tela de início</button>
+          <p id="offlineNote"></p>
+        </div>
       </div>
-      <p id="status">Horário da Bahia</p>
+      <button id="installBtn" hidden><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 11V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M10 6h2M17.500 14v7M14 17.500h7"/></svg></button>
       <button id="groupBtn" hidden></button>
       <div id="lang" class="drop">
         <button id="langBtn" aria-expanded="false" aria-controls="langMenu"><img src="icons/flag-pt-BR.svg" alt="" width="28" height="20"></button>
@@ -89,7 +96,10 @@
   <form id="joinForm">
     <div class="head"><h2 id="joinTitle" data-i18n="joinTitle">Entrar no grupo</h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
     <div class="body" id="joinBody"></div>
-    <div class="actions"><button id="joinBtn" class="solid"></button></div>
+    <div class="actions">
+      <button type="button" id="joinNo" class="quiet"></button>
+      <button id="joinBtn" class="solid"></button>
+    </div>
   </form>
 </dialog>
 
@@ -112,6 +122,11 @@
   <div class="head"><h2 id="setTitle"></h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
   <div class="body" id="setBody"></div>
   <div class="actions"><button type="button" id="setFav" class="solid"></button></div>
+</dialog>
+
+<dialog id="installDialog" aria-labelledby="installTitle">
+  <div class="head"><h2 id="installTitle" data-i18n="installTitle">Colocar na tela de início</h2><button type="button" class="x" aria-label="Fechar">✕</button></div>
+  <div class="body" id="installBody"></div>
 </dialog>
 
 <noscript><p class="empty">Esta página precisa de JavaScript para mostrar os horários.</p></noscript>

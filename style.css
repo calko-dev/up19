@@ -30,15 +30,14 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 #top { position: sticky; top: 0; z-index: 5; background: var(--sea); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px 14px; }
 h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
-#status { flex: 1; text-align: right; font-size: 13px; line-height: 1.2; color: var(--mist); }
 .drop { position: relative; }
-#settings { margin-left: -4px; }
+#settings { margin: 0 auto 0 -4px; }
 #lang img { display: block; border-radius: 3px; }
-#langBtn, #settingsBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
+#langBtn, #settingsBtn, #installBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
 #langBtn[aria-expanded=true], #settingsBtn[aria-expanded=true] { background: var(--sea-line); }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
-#settingsMenu { right: auto; left: 0; }
-#settingsMenu p { padding: 8px 12px 4px; font-size: 14px; }
+#settingsMenu { right: auto; left: 0; max-width: min(260px, calc(100vw - 128px)); }
+#settingsMenu p { padding: 8px 12px; font-size: 14px; color: #3d5a68; }
 .menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 8px; text-align: left; }
 #langMenu button span:nth-child(2) { flex: 1; }
 #langMenu [aria-current] { font-weight: 700; background: #cfe6ea; }
@@ -165,6 +164,19 @@ select { font: inherit; width: 100%; min-height: 44px; min-width: 0; background:
 .person i { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-content: center; background: var(--sea-line); font-style: normal; font-weight: 700; }
 .person b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .person small { color: var(--mist); font-size: 13.5px; white-space: nowrap; }
+#joinDialog .actions { flex-wrap: wrap-reverse; }
+.ask { font-size: 18px; font-weight: 650; }
+.ask + .hint { margin-top: -10px; }
+.choices { display: grid; gap: 10px; }
+.choices button { min-height: 54px; font-size: 17px; }
+.textlink { justify-self: start; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; }
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; gap: 14px; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; }
+.steps li::before { content: counter(step); width: 34px; height: 34px; border-radius: 50%; display: grid; place-content: center; background: var(--sun); color: var(--ink); font: 700 16px/1 Anybody, system-ui; }
+.steps li > div { padding-top: 5px; }
+.steps span { font-weight: 600; }
+.steps svg { vertical-align: -4px; margin-left: 6px; }
+.steps small { display: block; margin-top: 3px; font-size: 14px; color: var(--mist); }
 .names { display: flex; flex-wrap: wrap; gap: 8px; }
 .names button { min-height: 44px; padding: 0 14px; border-radius: 22px; border: 2px solid var(--sea-line); overflow-wrap: anywhere; }
 .names [aria-pressed=true] { background: var(--sun); border-color: var(--sun); color: var(--ink); font-weight: 650; }
