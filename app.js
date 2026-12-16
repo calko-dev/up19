@@ -48,7 +48,7 @@ let offlineReady = !!navigator.serviceWorker?.controller;   // already running f
 let lang = load('lang', null);                // only saved once someone picks one
 if (!LANGUAGES[lang]) lang = detectLanguage(navigator.languages ?? [navigator.language]);
 let t = LANGUAGES[lang];                      // the words in the current language
-let incoming = null;                          // { name, ids, selected }
+let incoming = null;                          // { name, ids, selected, view }
 
 /* ---------- Helpers ---------- */
 
@@ -274,54 +274,80 @@ const saveName = () => save('name', cleanName($('shareName').value));
 /* ---------- Receiving picks ---------- */
 
 function receive(share) {
-  incoming = { ...share, hash: location.hash, selected: new Set() };
+  incoming = { ...share, hash: location.hash, selected: new Set(), view: newView() };
+  const today = todayInFestival();
+  if (today && incoming.ids.some(id => byId.get(id)?.day === today)) incoming.view.day = today;
   renderIncoming();
   if (!$('incoming').open) $('incoming').showModal();
-  startAtToday();
+  $('incomingBody').scrollTop = 0;
 }
 
-function startAtToday() {
-  const body = $('incomingBody'), today = todayInFestival();
-  const head = today && [...body.querySelectorAll('h3')].find(x => x.dataset.day >= today);
-  body.scrollTop = head ? head.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop : 0;
+/* The days, stages and rows shared by someone's picks and the group's */
+
+const newView = () => ({ day: null, off: new Set() });     // day: null means all of them; off: stages turned off
+const inView = (view, s) => (!view.day || s.day === view.day) && !view.off.has(s.stage);
+
+// A day row like the calendar's, with "All" first, and the stage chips. Days without any of these sets can't be picked.
+function viewControls(box, view, list, redraw) {
+  const [dayRow, stageRow] = box.children, at = box.contains(document.activeElement) && document.activeElement.dataset.at;
+  const tap = fn => () => { fn(); redraw(); };
+  dayRow.setAttribute('aria-label', t.daysLabel); stageRow.setAttribute('aria-label', t.stagesLabel);
+  dayRow.replaceChildren(
+    h('button', { type: 'button', 'data-at': 'all', class: 'all', 'aria-label': t.allDays, 'aria-pressed': String(!view.day), onclick: tap(() => { view.day = null; }) }, h('b', {}, t.all)),
+    ...days.map(d => h('button', { type: 'button', 'data-at': d, 'aria-label': longDay(d), 'aria-pressed': String(view.day === d), disabled: view.day !== d && !list.some(s => s.day === d), onclick: tap(() => { view.day = d; }) },
+      h('span', { class: d === todayInFestival() && 'today' }, weekday(d)), h('b', {}, String(+d.slice(8))))));
+  stageRow.replaceChildren(...stages.map(st => h('button', { type: 'button', 'data-at': st.name, 'aria-pressed': String(!view.off.has(st.name)), style: stageStyle(st),
+    onclick: tap(() => { if (!view.off.delete(st.name)) view.off.add(st.name); }) }, h('span', {}, st.emoji), ` ${st.name}`)));
+  if (at) box.querySelector(`[data-at="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+}
+
+// Tap a set to tick it, tap its count to see who.
+function pickRow(s, selected, { withDay, clashes, changed }) {
+  const mine = favs.has(s.id), st = stageOf(s.stage), fans = who.get(s.id)?.length ?? 0;
+  const hits = mine || !clashes ? [] : findClashes([...favSets(), s]).filter(c => c.a === s || c.b === s).map(c => (c.a === s ? c.b : c.a).title);
+  const text = h('span', {}, h('b', {}, s.title), h('small', {}, `${st.emoji} ${withDay ? `${shortDay(s.day)}, ` : ''}${times(s)}`),
+    mine && h('small', {}, t.owned), hits.length > 0 && h('small', { class: 'warn' }, `⚠ ${t.clashesWithYour(hits.reduce(t.list))}`));
+  const box = !mine && h('input', { type: 'checkbox', 'data-tick': s.id, onchange: e => { selected[e.target.checked ? 'add' : 'delete'](s.id); changed(); } });
+  if (box) box.checked = selected.has(s.id);
+  return h('li', { style: { ...stageStyle(st), '--share': group && fans ? `${Math.round(fans / group.members.length * 100)}%` : '0%' } },
+    h(mine ? 'div' : 'label', { class: 'pick', 'data-pick': s.id }, box || h('span', { class: 'star', 'aria-hidden': 'true' }, '★'), text),
+    fans > 0 && h('button', { type: 'button', class: 'count', 'aria-label': t.seeWho(fans, s.title), onclick: () => openSet(s) }, h('span', {}, `👥 ${fans}`)));
+}
+// Redraws a list without losing the focused checkbox.
+function fill(box, ...kids) {
+  const tick = box.contains(document.activeElement) && document.activeElement.dataset.tick;
+  box.replaceChildren(...kids.flat().filter(Boolean));
+  if (tick) box.querySelector(`[data-tick="${CSS.escape(tick)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderIncoming() {
   if (!incoming) return;
-  const { known, unknown } = splitKnown(incoming.ids, byId);
+  const { view, selected } = incoming, { known, unknown } = splitKnown(incoming.ids, byId);
   const list = known.map(id => byId.get(id)).sort((a, b) => a.start - b.start);
-  const fresh = list.filter(s => !favs.has(s.id)), mine = list.length - fresh.length;
+  const fresh = list.filter(s => !favs.has(s.id)), shown = list.filter(s => inView(view, s));
+  for (const id of selected) if (favs.has(id) || !byId.has(id)) selected.delete(id);
   $('incomingTitle').textContent = t.picksFrom(incoming.name);
+  $('incomingView').hidden = !list.length;
+  viewControls($('incomingView'), view, list, () => { renderIncoming(); $('incomingBody').scrollTop = 0; });
 
-  const row = s => {
-    const has = favs.has(s.id), st = stageOf(s.stage);
-    const hits = has ? [] : findClashes([...favSets(), s]).filter(c => c.a === s || c.b === s).map(c => (c.a === s ? c.b : c.a).title);
-    const text = h('span', {}, h('b', {}, s.title), h('small', {}, `${st.emoji} ${s.stage}, ${times(s)}`),
-      has && h('small', {}, t.owned), hits.length > 0 && h('small', { class: 'warn' }, `⚠ ${t.clashesWithYour(hits.reduce(t.list))}`));
-    if (has) return h('li', {}, h('div', { class: 'pick', 'data-pick': s.id, style: stageStyle(st) }, h('span', { class: 'star', 'aria-hidden': 'true' }, '★'), text));
-    const box = h('input', { type: 'checkbox', onchange: e => { incoming.selected[e.target.checked ? 'add' : 'delete'](s.id); actions(); } });
-    box.checked = incoming.selected.has(s.id);
-    return h('li', {}, h('label', { class: 'pick', 'data-pick': s.id, style: stageStyle(st) }, box, text));
+  const actions = () => {
+    const picked = [...selected].map(id => byId.get(id)), here = fresh.filter(s => inView(view, s));
+    $('incomingActions').replaceChildren(...(fresh.length ? [
+      h('button', { type: 'button', id: 'addSelected', class: 'quiet', disabled: !picked.length, onclick: () => accept(picked) }, t.addSelected(picked.length)),
+      h('button', { type: 'button', id: 'addAll', class: 'solid', disabled: !here.length, onclick: () => accept(here) }, t.addAllCount(here.length)),
+    ] : [h('button', { type: 'button', class: 'solid', onclick: () => $('incoming').close() }, t.close)]));
   };
-  const summary = !list.length ? t.noneKnown
-    : !fresh.length ? t.allOwned(list.length)
-      : t.summary(list.length, mine);
-  $('incomingBody').replaceChildren(h('p', {}, summary),
-    ...(unknown.length && list.length ? [h('p', { class: 'hint' }, t.skipped(unknown.length))] : []),
-    ...days.filter(d => list.some(s => s.day === d)).flatMap(d => [h('h3', { 'data-day': d }, longDay(d)), h('ul', {}, list.filter(s => s.day === d).map(row))]),
-    ...(!STANDALONE && !group && fresh.length ? [h('p', { class: 'hint' }, t.homeScreen,
+  const rows = l => h('ul', { class: 'picks' }, l.map(s => pickRow(s, selected, { clashes: true, changed: actions })));
+  fill($('incomingBody'),
+    h('p', {}, !list.length ? t.noneKnown : !fresh.length ? t.allOwned(list.length) : t.summary(list.length, list.length - fresh.length)),
+    unknown.length > 0 && list.length > 0 && h('p', { class: 'hint' }, t.skipped(unknown.length)),
+    list.length > 0 && !shown.length && h('p', { class: 'empty' }, t.noSetsHere),
+    view.day ? shown.length > 0 && rows(shown) : days.filter(d => shown.some(s => s.day === d)).map(d => h('section', {}, h('h3', {}, longDay(d)), rows(shown.filter(s => s.day === d)))),
+    !STANDALONE && !group && fresh.length > 0 && h('p', { class: 'hint' }, t.homeScreen,
       h('button', { type: 'button', style: { 'text-decoration': 'underline', 'min-height': '32px' }, onclick: async e => {
         const b = e.currentTarget;
         b.textContent = await copy(baseUrl() + buildShareHash(incoming.ids, incoming.name)) ? t.copied : t.copyFromBar;
-      } }, t.copyLink))] : []));
-
-  function actions() {
-    const n = fresh.filter(s => incoming.selected.has(s.id)).length;
-    $('incomingActions').replaceChildren(...(fresh.length ? [
-      h('button', { type: 'button', id: 'addSelected', class: 'quiet', disabled: !n, onclick: () => accept(fresh.filter(s => incoming.selected.has(s.id))) }, t.addSelected(n)),
-      h('button', { type: 'button', id: 'addAll', class: 'solid', onclick: () => accept(fresh) }, t.addAll),
-    ] : [h('button', { type: 'button', class: 'solid', onclick: () => $('incoming').close() }, t.close)]));
-  }
+      } }, t.copyLink)));
   actions();
 }
 
@@ -390,7 +416,7 @@ function openInstall() {
 let group = GROUP_API ? load('group', null) : null;
 let who = new Map();                          // set ID -> members who favorited it
 let joining = null;                           // { code, members, pick, name, error, failed }
-let groupTab = 'sets', sheetSet = null, groupDayFor = null;
+let groupTab = 'sets', sheetSet = null, groupDayFor = null, groupView = newView();
 const chosen = new Set();                     // ticked in the top sets list
 let syncTimer, syncing = false, syncAgain = false, syncFailed = '', askedAgain = false;
 
@@ -607,11 +633,8 @@ function openPerson(m) {
 
 function openGroup() {
   if (!group) return;
-  const options = (select, all, list) => { const v = select.value; select.replaceChildren(h('option', { value: '' }, all), ...list.map(([value, text]) => h('option', { value }, text))); select.value = v; if (select.selectedIndex < 0) select.value = ''; };
-  options($('groupDay'), t.allDays, days.map(d => [d, longDay(d)]));
-  options($('groupStage'), t.allStages, stages.map(s => [s.name, `${s.emoji} ${s.name}`]));
   const today = todayInFestival();
-  if (today && groupDayFor !== today) { $('groupDay').value = today; groupDayFor = today; }   // start from today, once a day
+  if (today && groupDayFor !== today) { groupView.day = today; groupDayFor = today; }   // start from today, once a day
   if (!$('groupDialog').open) chosen.clear();
   renderGroup();
   if (!$('groupDialog').open) $('groupDialog').showModal();
@@ -629,41 +652,32 @@ function renderGroup() {
   $('groupBtn').setAttribute('aria-label', t.groupButton(group.members.length));
   $('tabSets').setAttribute('aria-pressed', String(groupTab === 'sets'));
   $('tabPeople').setAttribute('aria-pressed', String(groupTab === 'people'));
-  $('groupFilters').hidden = groupTab !== 'sets';
+  $('groupView').hidden = groupTab !== 'sets';
   $('groupMe').textContent = t.inGroupAs(group.name);
-const why = { code: t.groupCodeChanged, offline: pending() ? t.groupPending : '', server: t.groupServer }[syncFailed] ?? '';
+  const why = { code: t.groupCodeChanged, offline: pending() ? t.groupPending : '', server: t.groupServer }[syncFailed] ?? '';
   $('groupStatus').replaceChildren([group.updated ? t.groupUpdated(ago(group.updated)) : '', why].filter(Boolean).join('. '),
     ...(syncFailed === 'code' ? [h('button', { type: 'button', id: 'newCode', class: 'textlink', onclick: () => { $('groupDialog').close(); openJoin(null); } }, t.enterCode)] : []));
 
   $('groupActions').hidden = groupTab !== 'sets';
-  if (groupTab === 'people') $('groupBody').replaceChildren(h('ul', { class: 'people' }, memberNames(group.members)));
+  if (groupTab === 'people') fill($('groupBody'), h('ul', { class: 'people' }, memberNames(group.members)));
   else renderTop();
   renderSheet();
 }
 
-// Tap a set to tick it, tap its count to see who.
 function renderTop() {
-  const d = $('groupDay').value, st = $('groupStage').value, focused = document.activeElement?.dataset?.top;
-  const list = sets.filter(s => who.has(s.id) && (!d || s.day === d) && (!st || s.stage === st)).sort(byCount);
+  const all = sets.filter(s => who.has(s.id)), list = all.filter(s => inView(groupView, s)).sort(byCount);
   for (const id of chosen) if (favs.has(id) || !byId.has(id)) chosen.delete(id);
+  viewControls($('groupView'), groupView, all, () => { renderGroup(); $('groupBody').scrollTop = 0; });
   const actions = () => {
-    const fresh = list.filter(s => !favs.has(s.id)), picked = [...chosen].map(id => byId.get(id));
-    $('groupActions').replaceChildren(
-      h('button', { type: 'button', id: 'topSelected', class: 'quiet', disabled: !picked.length, onclick: () => accept(picked) }, t.addSelected(picked.length)),
-      h('button', { type: 'button', id: 'topAll', class: 'solid', disabled: !fresh.length, onclick: () => accept(fresh) }, t.addAllCount(fresh.length)));
+    const fresh = list.filter(s => !favs.has(s.id)), picked = [...chosen].map(id => byId.get(id)), oneDay = !!groupView.day;
+    $('groupActions').replaceChildren(...[
+      h('button', { type: 'button', id: 'topSelected', class: oneDay ? 'quiet' : 'solid', disabled: !picked.length, onclick: () => accept(picked) }, t.addSelected(picked.length)),
+      // Not for all days: that would add nearly the whole festival.
+      oneDay && h('button', { type: 'button', id: 'topAll', class: 'solid', disabled: !fresh.length, onclick: () => accept(fresh) }, t.addAllCount(fresh.length)),
+    ].filter(Boolean));
   };
-  const row = s => {
-    const mine = favs.has(s.id), stage = stageOf(s.stage);
-    const text = h('span', {}, h('b', {}, s.title), h('small', {}, `${stage.emoji} ${d ? '' : `${weekday(s.day)} ${+s.day.slice(8)}, `}${times(s)}`), mine && h('small', {}, t.owned));
-    const box = !mine && h('input', { type: 'checkbox', 'data-top': s.id, onchange: e => { chosen[e.target.checked ? 'add' : 'delete'](s.id); actions(); } });
-    if (box) box.checked = chosen.has(s.id);
-    return h('li', { style: stageStyle(stage) },
-      h(mine ? 'div' : 'label', { class: 'pick' }, box || h('span', { class: 'star', 'aria-hidden': 'true' }, '★'), text),
-      h('button', { type: 'button', class: 'count', 'aria-label': t.seeWho(who.get(s.id).length, s.title), onclick: () => openSet(s) }, h('span', {}, `👥 ${who.get(s.id).length}`)));
-  };
-  $('groupBody').replaceChildren(list.length ? h('ol', { class: 'top' }, list.map(row)) : h('p', { class: 'empty' }, t.groupEmpty));
+  fill($('groupBody'), list.length ? h('ol', { class: 'picks' }, list.map(s => pickRow(s, chosen, { withDay: !groupView.day, changed: actions }))) : h('p', { class: 'empty' }, t.groupEmpty));
   actions();
-  if (focused) $('groupBody').querySelector(`[data-top="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function openSet(s) {
@@ -989,7 +1003,6 @@ $('importForm').onsubmit = e => {
 $('groupBtn').onclick = openGroup;
 $('tabSets').onclick = () => { groupTab = 'sets'; renderGroup(); $('groupBody').scrollTop = 0; };
 $('tabPeople').onclick = () => { groupTab = 'people'; renderGroup(); $('groupBody').scrollTop = 0; };
-$('groupDay').onchange = $('groupStage').onchange = () => { renderGroup(); $('groupBody').scrollTop = 0; };
 $('joinForm').onsubmit = e => { e.preventDefault(); submitJoin(); };
 $('joinDialog').addEventListener('cancel', e => { if (!mayClose()) e.preventDefault(); });
 $('joinDialog').addEventListener('close', () => {
