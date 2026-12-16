@@ -186,7 +186,7 @@ function renderTimeline() {
     h('span', { class: 't' }, `${st.emoji} ${clock(s.start)}–${clock(s.end)}`),
     h('span', { class: 'n' }, s.title),
     s.id && h('span', { class: 's', 'aria-hidden': 'true' }, on ? '★' : '☆'),
-    clash && h('span', { class: 'w' }, height < 50 || others ? '⚠' : `⚠ ${t.clash}`)));
+    clash && h('span', { class: 'w', 'aria-hidden': 'true' }, '⚠')));
     if (others) kids.push(h('button', {          // a sibling, because a button can't hold another button
       class: `who${on ? ' on' : ''}`, 'aria-label': t.seeWho(fans.length, s.title), onclick: () => openSet(s),
       style: { ...stageStyle(st), top: `${l.at(s.end) - 2 - (height < 50 ? height / 2 + 22 : 44)}px`, left: `calc(${GUTTER}px + ${w} * ${i + 1} - 5px - 30px)` },
