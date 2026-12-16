@@ -5,8 +5,7 @@ import worker from '../worker/index.js';
 import { parseGroup, parseCode, diffPicks, mergePicks, tally } from '../lib.js';
 
 // Just enough of Cloudflare's D1 on top of Node's SQLite.
-function fakeD1() {
-  const db = new DatabaseSync(':memory:');
+function fakeD1(db = new DatabaseSync(':memory:')) {
   const statement = (sql, args = []) => ({
     bind: (...a) => statement(sql, a),
     run: async () => ({ results: db.prepare(sql).all(...args) }),
@@ -14,8 +13,8 @@ function fakeD1() {
   return { prepare: sql => statement(sql), batch: async list => { const out = []; for (const s of list) out.push(await s.run()); return out; } };
 }
 const CODE = 'a1b2c3d4e5f6a7b8';
-function server() {
-  const env = { DB: fakeD1(), GROUP_CODE: CODE + '\n' };
+function server(db) {
+  const env = { DB: fakeD1(db), GROUP_CODE: CODE + '\n' };
   return async body => {
     const r = await worker.fetch(new Request('https://w.dev/', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify({ code: CODE, ...body }) }), env);
     return { status: r.status, ...(await r.json()) };
@@ -46,6 +45,19 @@ test('join, change, rejoin and leave', async () => {
   assert.equal((await call({ id: 'nobody-0001', name: 'Ghost' })).members.length, 2);
   assert.deepEqual((await call({ id: ana, leave: true })).members.map(m => m.name), ['Zé']);
   assert.deepEqual((await call({ id: ana, add: ['bcd'] })).members.map(m => m.name), ['Zé']);   // a removed member stays removed
+});
+test('a hidden member disappears for everyone but themselves, and can come back', async () => {
+  const db = new DatabaseSync(':memory:'), call = server(db), names = r => r.members.map(m => m.name);
+  await call({ id: ana, name: 'Ana', join: true, add: ['bcd'] });
+  await call({ id: ze, name: 'Zé', join: true, add: ['bcd'] });
+  db.exec("UPDATE members SET hidden = 1 WHERE name = 'Ana'");
+  assert.deepEqual(names(await call({})), ['Zé']);
+  assert.deepEqual(names(await call({ id: ze })), ['Zé']);
+  assert.deepEqual(names(await call({ id: ana, add: ['fgh'] })), ['Ana', 'Zé']);
+  db.exec("UPDATE members SET hidden = 0 WHERE name = 'Ana'");
+  const back = await call({ id: ze });
+  assert.deepEqual(names(back), ['Ana', 'Zé']);
+  assert.deepEqual(back.members[0].picks.sort(), ['bcd', 'fgh']);
 });
 test('bad requests are refused', async () => {
   const call = server();

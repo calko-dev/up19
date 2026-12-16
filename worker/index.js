@@ -6,6 +6,7 @@
 //   { code, id, name }                        change name
 //   { code, id, leave: true }                 leave
 // Each one answers { members: [{ id, name, picks, updated }] }.
+// Members with hidden = 1 are left out of everyone's answer but their own, so their app carries on as normal.
 // Anyone holding the group code is trusted: they can read everything and edit any member.
 
 import { cleanName, validId } from '../lib.js';
@@ -14,7 +15,7 @@ const MAX_MEMBERS = 100, MAX_PICKS = 1000, MAX_BODY = 32000;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' };
 const reply = (status, body) => Response.json(body, { status, headers: { ...CORS, 'Cache-Control': 'no-store' } });
 
-const TABLE = "CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', updated INTEGER NOT NULL)";
+const TABLE = "CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', updated INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0)";
 const JOIN = `INSERT INTO members (id, name, picks, updated)
   SELECT ?1, ?2, '[]', ?3 WHERE (SELECT COUNT(*) FROM members) < ${MAX_MEMBERS} ON CONFLICT (id) DO NOTHING`;
 const RENAME = 'UPDATE members SET name = ?2, updated = ?3 WHERE id = ?1';
@@ -56,7 +57,7 @@ export default {
           if (add.length || remove.length) steps.push(db.prepare(CHANGE).bind(body.id, JSON.stringify(add), JSON.stringify(remove), now));
         }
       }
-      steps.push(db.prepare('SELECT id, name, picks, updated FROM members ORDER BY name COLLATE NOCASE, id'));
+      steps.push(db.prepare('SELECT id, name, picks, updated FROM members WHERE hidden = 0 OR id = ?1 ORDER BY name COLLATE NOCASE, id').bind(body.id ?? ''));
       const rows = (await db.batch(steps)).at(-1).results;
       return reply(200, { members: rows.map(r => ({ ...r, picks: JSON.parse(r.picks) })) });
     } catch (e) {

@@ -46,7 +46,8 @@ Set it up once, with a free Cloudflare account:
 Put the Worker's address in `config.js`, change `VERSION` in `sw.js`, and push. The last line above printed the invite link. Don't commit the code: this repo is public.
 
 - **The code is the key.** Anyone who has it, or guesses it, can see names and favorites, and could change them. A long random code is safest. To change it, set a new `GROUP_CODE`: phones already in the group ask for the new one and carry on as before.
-- **Remove someone:** `npx wrangler@latest d1 execute DB --remote --command "DELETE FROM members WHERE name = 'Ana'"`
+- **Hide someone** from the list and the counts, keeping their picks: `npx wrangler@latest d1 execute DB --remote --command "UPDATE members SET hidden = 1 WHERE name = 'Ana'"`. They won't notice, and `hidden = 0` brings them back. A database made before this existed needs `ALTER TABLE members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0` once, before the Worker is deployed.
+- **Delete someone** for good: the same with `DELETE FROM members WHERE name = 'Ana'`. They can join again if they have the code.
 - **Delete everything after the festival:** `npx wrangler@latest delete`, then delete the database in the Cloudflare dashboard.
 - **No signal:** phones show the last counts they got and send changes later. Two phones of the same person merge.
 - The group holds up to 100 people (`MAX_MEMBERS` in `worker/index.js`).
