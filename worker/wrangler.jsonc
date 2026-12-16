@@ -2,6 +2,6 @@
   "name": "up19-group",
   "main": "index.js",
   "compatibility_date": "2026-09-01",
-  // No database_id: the first deploy creates the database. Wrangler may write the ID here, which is fine to commit.
-  "d1_databases": [{ "binding": "DB" }]
+  // Replace the ID if you deploy your own copy, or drop it and the first deploy creates a database.
+  "d1_databases": [{ "binding": "DB", "database_name": "up19-group-db", "database_id": "c218ab34-e857-4316-8100-bb40209d4509" }]
 }
