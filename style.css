@@ -28,12 +28,13 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 
 /* Header */
 #top { position: sticky; top: 0; z-index: 5; background: var(--sea); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-.brand { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 4px 12px 2px 14px; }
+/* Equal sides keep the search button in the middle, with or without the group button. */
+.brand { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; min-height: 60px; padding: 6px 12px 10px 14px; }
+#groupBtn { justify-self: end; }
 h1 { font: 800 24px/1 Anybody, system-ui; font-stretch: 150%; }
 .drop { position: relative; }
-#searchBtn { flex: 1; min-width: 0; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: 20px; border: 2px solid var(--sea-line); background: var(--sea-deep); color: var(--mist); font-size: 16px; }
+#searchBtn { height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 15px 0 12px; border-radius: 20px; border: 2px solid var(--sea-line); background: var(--sea-deep); color: var(--mist); font-size: 16px; }
 #searchBtn svg, #search svg { flex: none; }
-#searchBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settingsBtn { width: 46px; height: 44px; display: grid; place-content: center; border-radius: 10px; }
 #settingsBtn[aria-expanded=true] { background: var(--sea-line); }
 .menu { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 6; width: max-content; padding: 6px; background: var(--foam); color: var(--ink); border-radius: 12px; box-shadow: 0 6px 24px rgb(4 20 28 / .45); }
@@ -235,7 +236,7 @@ dialog.full { max-width: none; width: 100vw; height: 100vh; height: 100dvh; max-
 .names button { min-height: 44px; padding: 0 14px; border-radius: 22px; border: 2px solid var(--sea-line); overflow-wrap: anywhere; }
 .names [aria-pressed=true] { background: var(--sun); border-color: var(--sun); color: var(--ink); font-weight: 650; }
 @media (max-width: 400px) { #bar .solid, #bar .quiet { padding: 0 9px; } #onlyFavs { gap: 6px; } #bar:has(#openShare:not([hidden])) #onlyFavs { flex-shrink: 0; } #bar:has(#openShare:not([hidden])) #onlyFavs > span + span { width: min-content; } }
-@media (max-width: 350px) { #onlyFavs [data-i18n] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .brand:has(#groupBtn:not([hidden])) #searchBtn { flex: 0 1 44px; justify-content: center; margin-right: auto; } .brand:has(#groupBtn:not([hidden])) #searchBtn span { display: none; } #bar .solid, #bar .quiet { padding: 0 8px; font-size: 14px; } #bar .inner, #onlyFavs { gap: 6px; } }
+@media (max-width: 350px) { #onlyFavs [data-i18n] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #bar .solid, #bar .quiet { padding: 0 8px; font-size: 14px; } #bar .inner, #onlyFavs { gap: 6px; } }
 @media (min-width: 600px) { dialog:not(.full) { margin: auto; border-radius: 18px; } }
 @media (min-width: 700px) { .picks, .people { grid-template-columns: 1fr 1fr; } #setBody .people { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
