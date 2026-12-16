@@ -23,7 +23,7 @@ Export a CSV in the same format as the original (`Title, Stage, Start Date, Star
 Commit `data/` and push. Phones pick it up the next time they open the app online.
 
 - **Only stages in the file are touched.** For those stages the file must be complete: sets missing from it are removed.
-- **New stages are added for you**, using the emoji at the start of the title and a spare color. Change the emoji, color or column order in `data/stages.json`.
+- **New stages are added for you**, using the emoji at the start of the title and a spare color. Change the emoji, color or column order in `data/stages.json`. To rename a stage, change its name there and in `data/sets.csv`, and list the old name under `formerly` so files that still use it match.
 - **IDs stay put** when a set moves, changes stage, gets a small spelling fix, or a TBA slot gets a name. Check the `Added` / `Removed` lines in the preview. If one artist shows up in both (a big rename, say), edit that title in `data/sets.csv` by hand instead, leaving its ID alone.
 
 You can also edit `data/sets.csv` directly. Never change or reuse an ID. For a new row leave the ID blank, then run `node tools/import-csv.js` to fill it in. Removed sets are kept in `data/retired.csv` so their IDs are never reused.

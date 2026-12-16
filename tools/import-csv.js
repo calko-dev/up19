@@ -44,7 +44,8 @@ export function merge(current, retired, incoming, stages) {
 
   const fresh = incoming.map((r, i) => {
     const emoji = EMOJI.exec(r.Title)?.[0] ?? '';
-    const row = { ...r, Title: r.Title.slice(emoji.length).trim(), 'Time Zone': r['Time Zone'] || TIME_ZONE };
+    const stage = stages.find(s => s.formerly?.includes(r.Stage))?.name ?? r.Stage;   // a stage renamed in stages.json
+    const row = { ...r, Stage: stage, Title: r.Title.slice(emoji.length).trim(), 'Time Zone': r['Time Zone'] || TIME_ZONE };
     const at = `Row ${i + 2}`;
     if (!row.Title || !row.Stage) throw new Error(`${at}: missing title or stage`);
     if (!(end(row) > start(row))) throw new Error(`${at}: bad dates or times for "${row.Title}"`);

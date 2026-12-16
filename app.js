@@ -521,7 +521,7 @@ function renderJoin() {
     return body(h('label', {}, h('span', {}, t.joinCode), h('input', {
       id: 'joinCode', maxlength: 400, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', value: j.typed,
       oninput: e => { j.typed = e.target.value; $('joinError').textContent = j.error = ''; },
-    })), error, h('p', { class: 'hint' }, t.joinCodeHint));
+    })), error);
   }
   if (j.step === 'ask') {
     return body(h('p', { class: 'ask' }, t.joinAsk), h('p', { class: 'hint' }, t.joinAskHint),

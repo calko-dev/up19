@@ -1,4 +1,4 @@
 [
   { "name": "Beach Club", "emoji": "🏖️", "color": "#F6BF26" },
-  { "name": "Main Floor", "emoji": "Ⓜ️", "color": "#039BE5" }
+  { "name": "Main Stage", "emoji": "Ⓜ️", "color": "#039BE5", "formerly": ["Main Floor"] }
 ]

@@ -65,3 +65,10 @@ test('the phone language picks the starting language, Portuguese otherwise', () 
   assert.equal(detectLanguage(['fr', 'en-GB', 'pt']), 'en-US');
   assert.equal(detectLanguage(['de']), 'pt-BR');
 });
+test('a renamed stage still matches files that use its old name', () => {
+  const renamed = [{ name: 'Main Stage', emoji: 'M', color: '#039BE5', formerly: ['Main Floor'] }];
+  const a = merge([], [], [row('Alok', 'Main Stage', '18:00', '20:00')], renamed);
+  const b = merge(a.sets, [], [row('Alok', 'Main Floor', '19:00', '21:00')], renamed);
+  assert.deepEqual(b.sets.map(s => [s.ID, s.Stage]), [[a.sets[0].ID, 'Main Stage']]);
+  assert.equal(b.stages.length, 1);
+});
