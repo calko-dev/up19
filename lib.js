@@ -154,3 +154,87 @@ export function tally(members, myId, mine) {
   }
   return out;
 }
+
+/* ---------- Search ---------- */
+
+export const fold = s => (s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+export const PARTS = { morning: [360, 720], afternoon: [720, 1080], evening: [1080, 1440], night: [1440, 1800] };   // minutes into a festival day
+
+const WEEKDAYS = [/^(sun(day)?|dom(ingo)?)$/, /^(mon(day)?|seg(unda)?)$/, /^(tue(s|sday)?|ter(ca)?)$/, /^(wed(nesday)?|qua(rta)?)$/,
+  /^(thu(rs?|rsday)?|qui(nta)?)$/, /^(fri(day)?|sex(ta)?)$/, /^(sat(urday)?|sab(ado)?)$/];
+const PART_WORDS = { morning: 'morning', manha: 'morning', afternoon: 'afternoon', tarde: 'afternoon', evening: 'evening', noite: 'evening', night: 'night', madrugada: 'night' };
+const FILLER = /^(at|on|the|in|of|as|a|o|de|da|do|dia|day|feira)$/;
+const month = w => (/^(dec(ember)?|dez(embro)?)$/.test(w || '') ? 12 : /^(jan(uary|eiro)?)$/.test(w || '') ? 1 : 0);
+
+// Understands names, days and times in English and Portuguese, in any order: "alok", "22h", "qua 22h", "30 dec night".
+// days: the festival days. today: the current one, or null. Returns
+//   days   the days asked for, or null for any     time   minutes since midnight, or null
+//   part   a key of PARTS, or null                 now    true for what's on right now
+//   words  what's left, to look for in names       plain  true when nothing but words was found
+export function parseQuery(text, days, today = null) {
+  const words = fold(text).replace(/(\d)\s+(am|pm|h)\b/g, '$1$2').replace(/-feira\b/g, '').split(/[\s,]+/).filter(Boolean);
+  const out = { days: null, time: null, part: null, now: false, words: [], plain: true };
+  const addDays = list => { out.days = [...new Set([...(out.days ?? []), ...list])].sort(); };
+  const onDate = (d, m) => days.filter(x => +x.slice(8) === d && (!m || +x.slice(5, 7) === m));
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i], next = /^(de|of)$/.test(words[i + 1] || '') ? i + 2 : i + 1;
+    let m;
+    if ((m = /^(\d\d?)(?::|h)([0-5]\d?)?(?:min|h)?(am|pm)?$/.exec(w)) || (m = /^(\d\d?)()(am|pm)$/.exec(w))) {
+      let hour = +m[1];
+      if (m[3]) hour = hour % 12 + (m[3] === 'pm' ? 12 : 0);
+      if (hour <= 24) { out.time = hour % 24 * 60 + +((m[2] || '0').padEnd(2, '0')); continue; }
+    }
+    if ((m = /^(\d\d?)\/(\d\d?)$/.exec(w))) {
+      const hit = onDate(+m[1], +m[2]);                       // 30/12, or 12/30
+      addDays(hit.length ? hit : onDate(+m[2], +m[1])); continue;
+    }
+    if ((m = /^(\d\d?)(?:st|nd|rd|th)?$/.exec(w))) {
+      const n = +m[1];
+      if (month(words[next])) { addDays(onDate(n, month(words[next]))); i = next; continue; }
+      if (onDate(n).length) { addDays(onDate(n)); continue; }
+      if (n <= 24 && w === m[1]) { out.time = n % 24 * 60; continue; }
+    }
+    if (month(w) && /^\d\d?(st|nd|rd|th)?$/.test(words[i + 1] || '')) { addDays(onDate(parseInt(words[i + 1], 10), month(w))); i++; continue; }
+    const weekday = WEEKDAYS.findIndex(r => r.test(w));
+    if (weekday >= 0) { addDays(days.filter(d => new Date(d + 'T00:00Z').getUTCDay() === weekday)); continue; }
+    if (PART_WORDS[w]) { out.part = PART_WORDS[w]; continue; }
+    if (/^(now|agora)$/.test(w)) { out.now = true; continue; }
+    if (/^(today|hoje)$/.test(w)) { addDays(today ? [today] : []); continue; }
+    if (/^(tomorrow|amanha)$/.test(w)) { addDays(today ? days.filter(d => d > today).slice(0, 1) : []); continue; }
+    out.words.push(w);
+  }
+  out.plain = !out.days && out.time === null && !out.part && !out.now;
+  if (!out.plain) out.words = out.words.filter(w => !FILLER.test(w));
+  return out;
+}
+
+const tight = s => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
+export const hasWords = (set, words) => words.every(w => fold(`${set.title} ${set.stage}`).includes(w) || (tight(w) && tight(set.title).includes(tight(w))));
+// "mon" is a day, but also how "Monolink" starts: names that begin with the text are worth showing too.
+export const startsName = (set, text) => ` ${fold(set.title)}`.includes(` ${fold(text).trim()}`);
+// A clock time on a festival day. Hours before 06:00 are the end of that night.
+export const momentOn = (day, time) => toMinutes(day, '00:00') + time + (time < DAY_STARTS_AT ? 1440 : 0);
+export function inPart(set, part) {
+  const zero = toMinutes(set.day, '00:00'), [from, to] = PARTS[part];
+  return set.start < zero + to && set.end > zero + from;
+}
+
+function distance(a, b) {
+  let prev = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1]));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// Misspelled names: "alock" finds Alok.
+export function similarSets(sets, text, max = 5) {
+  const q = tight(text);
+  if (q.length < 3) return [];
+  const limit = q.length <= 5 ? 1 : 2;
+  return sets.map(s => {
+    const tries = [tight(s.title), ...s.title.split(/\s+/).map(tight)].flatMap(x => [x, x.slice(0, q.length)]);
+    return [Math.min(...tries.map(x => distance(q, x))), s];
+  }).filter(([d]) => d <= limit).sort((a, b) => a[0] - b[0] || a[1].start - b[1].start).slice(0, max).map(([, s]) => s);
+}

@@ -53,11 +53,15 @@ Put the Worker's address in `config.js`, change `VERSION` in `sw.js`, and push. 
 
 ## Languages
 
-English (US) and Portuguese (BR). The app starts in the phone's language, or Portuguese if the phone uses neither (`DEFAULT_LANGUAGE` in `i18n.js`), and the flag in the header changes it. Each person's choice is remembered on their device. All text is in `i18n.js`; the note at the top says how to add another language. Stage names and set titles come from the data and aren't translated.
+English (US) and Portuguese (BR). The app starts in the phone's language, or Portuguese if the phone uses neither (`DEFAULT_LANGUAGE` in `i18n.js`), and the settings menu changes it. Each person's choice is remembered on their device. All text is in `i18n.js`; the note at the top says how to add another language. Stage names and set titles come from the data and aren't translated.
 
 ## Change the app itself
 
 After editing html, css, js or icons, change `VERSION` in `sw.js`. Otherwise phones keep the saved copy.
+
+## Search
+
+One box finds sets by name, day, time, or a mix: `alok`, `22h`, `wed 10pm`, `30 dez madrugada`. It reads English and Portuguese, ignores accents, suggests names for typos, and includes stages that are turned off. The rules are in `parseQuery` in `lib.js`, with examples in `tests/search.test.js`.
 
 ## Share links
 

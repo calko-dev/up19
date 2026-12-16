@@ -1,7 +1,8 @@
 import {
   parseCsv, toSets, findClashes, clock, duration, dateOf, bahiaNow, festivalDay,
   buildShareHash, parseShare, splitKnown, cleanName,
-  parseGroup, parseCode, diffPicks, mergePicks, tally,
+  parseGroup, parseCode,
+  PARTS, fold, parseQuery, hasWords, startsName, similarSets, momentOn, inPart, diffPicks, mergePicks, tally,
 } from './lib.js';
 import { LANGUAGES, detectLanguage } from './i18n.js';
 import { GROUP_API } from './config.js';
@@ -96,7 +97,7 @@ function toggleFav(s) {
   changeFavs(f => (adding ? f.add(s.id) : f.delete(s.id)));
   render();
   const after = top();                        // the clash banner may have come or gone above it
-  if (after != null && after !== before) scrollBy(0, after - before);
+  if (!searching() && after != null && after !== before) scrollBy(0, after - before);
   if (adding) {
     const hits = findClashes(favSets()).filter(c => c.a === s || c.b === s);
     if (hits.length === 1) toast(t.clashesWith((hits[0].a === s ? hits[0].b : hits[0].a).title, dur(hits[0].end - hits[0].start)));
@@ -174,7 +175,7 @@ function renderTimeline() {
     const clash = on && clashing.has(s.id), w = `(100% - ${GUTTER + 6}px) / ${cols.length}`;
     const fans = who.get(s.id) ?? [], others = fans.some(m => m.id !== group.id);
     kids.push(h('button', {
-      class: `set${height < 50 ? ' short' : ''}`, 'data-id': s.id, 'aria-pressed': s.id ? String(on) : null, disabled: !s.id,
+      class: `set${height < 50 ? ' short' : ''}${s === found || (s.id && s.id === found?.id) ? ' found' : ''}`, 'data-id': s.id, 'aria-pressed': s.id ? String(on) : null, disabled: !s.id,
       'aria-label': `${s.title}, ${s.stage}, ${times(s)}${clash ? `, ${t.clashesWithFavorite}` : ''}`,
       style: { ...stageStyle(st), top: `${l.at(s.start) + 1}px`, height: `${height}px`, left: `calc(${GUTTER}px + ${w} * ${i})`, width: `calc(${w} - 5px)` },
       onclick: () => toggleFav(s),
@@ -222,6 +223,7 @@ function render() {
   $('clashes').replaceChildren(...(here.length ? [h('details', { open }, h('summary', {}, `⚠ ${t.dayClashes(here.length)}`),
     h('ul', {}, here.map(c => h('li', {}, h('b', {}, t.list(c.a.title, c.b.title)), h('br'), `${clock(c.start)}–${clock(c.end)}, ${overlapText(c)}`))))] : []));
   renderTimeline();
+  renderSearch();
   if (focused) document.querySelector(`.set[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -361,7 +363,7 @@ function homeHash() {
 
 const SHARE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 6.500 12 2.500l4 4M8 10H5v11h14V10h-3"/></svg>';
 function openInstall() {
-  toggleMenu('settings', false);
+  toggleMenu(false);
   clearHash();                                // puts the invite back in the address, ready to be saved
   const step = (text, hint, icon) => {
     const li = h('li', {}, h('div', {}, h('span', {}, text), hint && h('small', {}, hint)));
@@ -513,7 +515,7 @@ function renderJoin() {
   $('joinBtn').hidden = waiting ? !j.failed : j.step === 'ask';
   $('joinDialog').querySelector('.actions').hidden = $('joinBtn').hidden && !canGoBack;
   $('joinBtn').disabled = !waiting && j.step === 'names' && !picked;
-  $('joinBtn').textContent = waiting ? t.tryAgain : j.step === 'code' ? t.next : j.step === 'names' ? (picked ? t.joinAs(picked.name) : t.joinPickBtn) : t.join;
+  $('joinBtn').textContent = waiting ? t.tryAgain : j.step === 'code' ? t.joinNext : j.step === 'names' ? (picked ? t.joinAs(picked.name) : t.joinPickBtn) : t.join;
 
   const body = (...kids) => $('joinBody').replaceChildren(...kids.filter(Boolean));
   if (waiting) return body(j.failed ? error : h('p', {}, t.joinLoading));
@@ -680,7 +682,7 @@ function renderSheet() {
 }
 
 function openName() {
-  toggleMenu('settings', false);
+  toggleMenu(false);
   if (!group) return;
   $('newName').value = group.name; $('nameError').textContent = '';
   $('nameDialog').showModal();
@@ -707,6 +709,141 @@ async function saveNewName() {
   $('nameSave').disabled = false;
 }
 
+/* ---------- Search ---------- */
+
+let filter = {};                              // what's tapped: { day, part, now, stage }
+let found = null, foundTimer;                 // the set someone just jumped to
+const searching = () => !$('search').hidden;
+const partHours = p => PARTS[p].map(m => String(m / 60 % 24).padStart(2, '0')).join('–');
+const shortDay = d => `${weekday(d)} ${+d.slice(8)}`;
+
+function openSearch() {
+  if (searching()) return;
+  filter = {}; $('searchText').value = '';
+  $('toast').hidden = true;
+  $('search').hidden = false;
+  for (const el of [$('top'), document.querySelector('main'), $('bar')]) el.inert = true;
+  document.documentElement.classList.add('searching');
+  history.pushState({ search: true }, '');    // so the phone's back button closes the search
+  renderSearch();
+  $('searchText').focus();
+}
+function closeSearch() {
+  if (!searching()) return;
+  $('search').hidden = true;
+  for (const el of [$('top'), document.querySelector('main'), $('bar')]) el.inert = false;
+  document.documentElement.classList.remove('searching');
+  if (history.state?.search) history.back();
+}
+
+function jumpTo(s) {
+  closeSearch();
+  if (hidden.delete(s.stage)) { save('hiddenStages', [...hidden]); toast(t.stageShown(s.stage)); }
+  if (onlyFavs && !favs.has(s.id)) { onlyFavs = false; save('onlyFavs', false); }
+  found = s;
+  goTo(s.day);
+  document.querySelector('.set.found')?.scrollIntoView({ block: 'center', inline: 'center' });
+  clearTimeout(foundTimer);
+  foundTimer = setTimeout(() => { found = null; document.querySelector('.set.found')?.classList.remove('found'); }, 4000);
+}
+
+function setFilter(key, value) { filter = { ...filter, [key]: value }; renderSearch(); $('search').scrollTop = $('searchChips').scrollLeft = 0; }
+
+// Returns { note, groups: [[heading, sets]], suggest }. Stages that are turned off are included.
+function findSets(text) {
+  const today = todayInFestival(), q = parseQuery(text, days, today);
+  const now = q.now || filter.now, part = filter.part ?? q.part;
+  const onDays = filter.day ? [filter.day] : now ? (today ? [today] : []) : q.days ?? days;
+  const pool = sets.filter(s => (!filter.stage || s.stage === filter.stage) && hasWords(s, q.words));
+  const byDay = list => days.map(d => [longDay(d), list.filter(s => s.day === d)]).filter(([, l]) => l.length);
+  if (now && !today) return { note: t.notOnYet, groups: [] };
+
+  const dayText = onDays.length < days.length ? onDays.map(longDay).join(', ') : '';
+  let note = '', groups;
+  if (now || q.time !== null) {
+    const at = d => (now ? bahiaNow() : momentOn(d, q.time));
+    const playing = pool.filter(s => onDays.includes(s.day) && s.start <= at(s.day) && at(s.day) < s.end);
+    const when = now ? t.rightNow : t.playingAt(clock(q.time));
+    if (onDays.length === 1) {
+      const next = pool.filter(s => s.day === onDays[0] && s.start > at(s.day)).slice(0, 4);
+      note = now ? '' : `${dayText}, ${when}`;
+      groups = [[now ? t.rightNow : t.playing, playing], [t.next, next]].filter(([, l]) => l.length);
+      if (!playing.length && next.length) note = `${note ? note + ': ' : ''}${t.nothingThen}`;
+    } else { groups = byDay(playing); note = dayText ? `${dayText}, ${when}` : t.everyDay(when); }
+  } else {
+    groups = byDay(pool.filter(s => onDays.includes(s.day) && (!part || inPart(s, part))));
+    if (part && !filter.part) note = `${t.parts[part]} ${partHours(part)}`;
+  }
+  // "mon" may be Monday or the start of a name
+  if (!q.plain && text.trim().length > 2) {
+    const names = sets.filter(s => startsName(s, text));
+    if (names.length) groups = [[t.byName, names], ...groups];
+  }
+  if (!groups.length && q.plain) {
+    const close = similarSets(sets, text);
+    if (close.length) return { note: '', groups: byDay(close), suggest: true };
+  }
+  return { note, groups };
+}
+
+function renderSearch() {
+  if (!searching()) return;
+  const text = $('searchText').value.trim(), today = todayInFestival(), keep = document.activeElement?.dataset?.star;
+  const active = Object.values(filter).some(Boolean);
+  $('searchClear').hidden = !$('searchText').value;
+  const chip = (label, hours, key, value, on) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!on), onclick: () => setFilter(key, on ? null : value) },
+    label, hours && h('small', {}, hours), on && h('span', { 'aria-hidden': 'true' }, '✕'));
+  const dayChips = days.map(d => chip(shortDay(d), null, 'day', d, filter.day === d));
+  const nowChip = today && chip(t.rightNow, null, 'now', true, filter.now);
+  const partChips = Object.keys(PARTS).map(p => chip(t.parts[p], filter.part === p ? null : partHours(p), 'part', p, filter.part === p));
+  const stageChips = stages.length > 1 ? stages.map(s => chip(`${s.emoji} ${s.name}`, null, 'stage', s.name, filter.stage === s.name)) : [];
+
+  if (!text && !active) {
+    $('searchChips').hidden = true;
+    const section = (title, chips) => chips.length > 0 && h('section', {}, h('h2', {}, title), h('div', { class: 'chips' }, chips));
+    $('searchBody').replaceChildren(...[section(t.day, dayChips), section(t.time, [nowChip, ...partChips].filter(Boolean)), section(t.stage, stageChips)].filter(Boolean));
+    return;
+  }
+  // Chosen filters first, then the ones that can still narrow things down.
+  const on = c => c.getAttribute('aria-pressed') === 'true';
+  const rows = [filter.now ? [] : dayChips, filter.now ? [nowChip] : partChips, stageChips].map(l => (l.some(on) ? l.filter(on) : l));
+  const x = $('searchChips').scrollLeft;
+  $('searchChips').hidden = !active;
+  $('searchChips').replaceChildren(...[...rows.flat().filter(on), ...(filter.day ? rows[1] : []).filter(c => !on(c)), ...(rows[2] ?? []).filter(c => !on(c)), ...(filter.day || filter.now ? [] : rows[0])]);
+  $('searchChips').scrollLeft = x;
+
+  const { note, groups, suggest } = findSets(text), count = new Set(groups.flatMap(([, l]) => l)).size;
+  const row = s => {
+    const st = stageOf(s.stage), mine = favs.has(s.id), fans = who.get(s.id)?.length ?? 0;
+    return h('li', { style: stageStyle(st) },
+      h('button', { type: 'button', class: 'hit', onclick: () => jumpTo(s) }, h('b', {}, ...marked(s.title, text)),
+        h('small', {}, `${st.emoji} ${times(s)}`, fans > 0 && h('span', { class: 'fans', 'aria-label': t.ofGroup(fans, group.members.length) }, `👥 ${fans}`))),
+      s.id && h('button', { type: 'button', class: 'fav', 'data-star': s.id, 'aria-pressed': String(mine), 'aria-label': `${mine ? t.removeFav : t.addFav}: ${s.title}`, onclick: () => toggleFav(s) }, mine ? '★' : '☆'));
+  };
+  $('searchBody').replaceChildren(...[
+    (!groups.length || suggest) && h('div', {}, h('h2', { class: 'none' }, note || (text ? t.noMatch(text) : t.noSetsHere)), suggest && h('p', {}, t.didYouMean)),
+    groups.length > 0 && !suggest && !(filter.now && !note) && h('p', { role: 'status' }, note || t.setCount(count)),
+    ...groups.map(([title, list]) => h('section', {}, h('h2', {}, title), h('ul', {}, list.map(row)))),
+  ].filter(Boolean));
+  if (keep) $('searchBody').querySelector(`[data-star="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+}
+
+// Marks the typed words in a title. Accents may differ, so compare letter by letter.
+function marked(title, text) {
+  const q = parseQuery(text, days, todayInFestival()), letters = Array.from(title), plain = letters.map(fold);
+  const on = new Set();
+  for (const w of q.plain || q.words.length ? q.words : [fold(text)]) {
+    for (let i = 0; i < plain.length; i++) {
+      let n = 0, got = '';
+      while (i + n < plain.length && got.length < w.length) got += plain[i + n++];
+      if (got === w) { for (let k = 0; k < n; k++) on.add(i + k); break; }
+    }
+  }
+  const out = [];
+  letters.forEach((c, i) => { const m = on.has(i), last = out.at(-1); if (last && last.m === m) last.s += c; else out.push({ m, s: c }); });
+  return out.map(p => (p.m ? h('mark', {}, p.s) : p.s));
+}
+
 /* ---------- Language ---------- */
 
 const flag = code => `icons/flag-${code}.svg`;
@@ -722,25 +859,28 @@ function applyLanguage() {
   $('days').setAttribute('aria-label', t.daysLabel);
   $('stages').setAttribute('aria-label', t.stagesLabel);
   showStatus();
-  $('langBtn').setAttribute('aria-label', `${t.language}: ${t.label}`);
-  $('settingsBtn').setAttribute('aria-label', t.settings);
-  $('langBtn').firstElementChild.src = flag(lang);
-  $('langMenu').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
+  $('languages').setAttribute('aria-label', t.language);
+  $('languages').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) =>
     h('button', { lang: code, 'aria-current': code === lang && 'true', onclick: () => setLanguage(code) },
-      h('img', { src: flag(code), alt: '', width: 28, height: 20 }), h('span', {}, l.label), code === lang && h('span', { 'aria-hidden': 'true' }, '✓'))));
+      h('img', { src: flag(code), alt: '', width: 20, height: 14 }), h('span', {}, l.label), code === lang && h('span', { 'aria-hidden': 'true' }, '✓'))));
+  $('searchBtn').setAttribute('aria-label', t.searchSets);
+  $('searchText').setAttribute('aria-label', t.searchSets);
+  $('searchText').placeholder = t.searchHint;
+  $('searchBack').setAttribute('aria-label', t.back);
+  $('searchClear').setAttribute('aria-label', t.clear);
 }
 function setLanguage(code) {
   lang = code; t = LANGUAGES[code];
   save('lang', code);
   $('toast').hidden = true;
   applyLanguage(); render();
-  toggleMenu('lang', false);
-  $('langBtn').focus();
+  toggleMenu(false);
+  $('settingsBtn').focus();
 }
-function toggleMenu(name, open) {               // 'lang' or 'settings'
-  $(name + 'Menu').hidden = !open;
-  $(name + 'Btn').setAttribute('aria-expanded', String(open));
-  if (open) ($(name + 'Menu').querySelector('[aria-current]') ?? $(name + 'Menu').querySelector('button:not([hidden])'))?.focus();
+function toggleMenu(open) {
+  $('settingsMenu').hidden = !open;
+  $('settingsBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('settingsMenu').querySelector('button:not([hidden])')?.focus();
 }
 
 /* ---------- Data ---------- */
@@ -799,15 +939,22 @@ async function start() {
 
 /* ---------- Events ---------- */
 
-for (const name of ['lang', 'settings']) {
-  $(name + 'Btn').onclick = () => toggleMenu(name, $(name + 'Menu').hidden);
-  // A tap outside only closes the menu; it doesn't also favorite the set underneath.
-  document.addEventListener('click', e => {
-    if ($(name + 'Menu').hidden || e.target.closest('#' + name)) return;
-    e.preventDefault(); e.stopPropagation(); toggleMenu(name, false);
-  }, true);
-  $(name).onkeydown = e => { if (e.key === 'Escape' && !$(name + 'Menu').hidden) { toggleMenu(name, false); $(name + 'Btn').focus(); } };
-}
+$('settingsBtn').onclick = () => toggleMenu($('settingsMenu').hidden);
+// A tap outside only closes the menu; it doesn't also favorite the set underneath.
+document.addEventListener('click', e => {
+  if ($('settingsMenu').hidden || e.target.closest('#settings')) return;
+  e.preventDefault(); e.stopPropagation(); toggleMenu(false);
+}, true);
+$('settings').onkeydown = e => { if (e.key === 'Escape' && !$('settingsMenu').hidden) { toggleMenu(false); $('settingsBtn').focus(); } };
+
+$('searchBtn').onclick = openSearch;
+$('searchBack').onclick = () => { closeSearch(); $('searchBtn').focus(); };
+$('searchText').oninput = () => { renderSearch(); $('search').scrollTop = 0; };
+$('searchForm').onsubmit = e => { e.preventDefault(); $('searchText').blur(); };
+$('searchClear').onclick = () => { $('searchText').value = ''; renderSearch(); $('searchText').focus(); };
+$('search').onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); closeSearch(); $('searchBtn').focus(); } };
+$('searchBody').addEventListener('touchmove', () => $('searchText').blur(), { passive: true });   // scrolling puts the keyboard away
+addEventListener('popstate', () => { if (!history.state?.search) closeSearch(); });
 $('onlyFavs').onclick = () => setOnlyFavs(!onlyFavs);
 $('openShare').onclick = openShare;
 $('shareName').oninput = updateShareUrl;
@@ -847,7 +994,7 @@ $('joinDialog').addEventListener('close', () => {
   joining = null;
   askForCode();                               // some browsers let a second Esc through
 });
-$('joinOpt').onclick = () => { toggleMenu('settings', false); openJoin(null); };
+$('joinOpt').onclick = () => { toggleMenu(false); openJoin(null); };
 $('installOpt').hidden = !IPHONE || STANDALONE;
 $('installOpt').onclick = openInstall;
 $('nameOpt').onclick = openName;
@@ -872,7 +1019,7 @@ let hiddenAt = Date.now();
 document.addEventListener('visibilitychange', () => { 
   if (document.hidden) { hiddenAt = Date.now(); if (group && pending()) sync(); return; }
   // Phones keep the app open for days. After a real break, start from now again.
-  if (Date.now() - hiddenAt > 20 * 60000 && !document.querySelector('dialog[open]')) goToNow(); else render();
+  if (Date.now() - hiddenAt > 20 * 60000 && !searching() && !document.querySelector('dialog[open]')) goToNow(); else render();
   refresh(); sync();
 });
 setInterval(() => { if (!document.hidden && sets.length) renderNow(); }, 60000);
